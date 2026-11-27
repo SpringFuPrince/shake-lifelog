@@ -30,7 +30,7 @@ final class LocalRecordingTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["timeline.density"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["测试文字记录"].exists)
         // Keep both simulated touches inside the timeline, above the floating tab bar.
-        let row = app.descendants(matching: .any)["timeline.record.timeline-fixture-photo-2"].firstMatch
+        let row = app.descendants(matching: .any)["timeline.record.timeline-fixture-photo-1"].firstMatch
         XCTAssertTrue(row.exists)
         row.pinch(withScale: 0.55, velocity: -1.0)
 
@@ -174,24 +174,24 @@ final class LocalRecordingTests: XCTestCase {
         }
     }
 
-    func testCalendarAddsExerciseToAnEmptyPastDay() {
+    func testCalendarAddsMealToAnEmptyPastDay() {
         let app = XCUIApplication()
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launch()
         let timeline = app.tabBars.buttons["时间线"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 10))
         timeline.tap()
-        app.buttons["record.filter.sport"].tap()
+        app.buttons["record.filter.food"].tap()
         app.buttons["日历"].tap()
         app.buttons["上个月"].tap()
         app.buttons["calendar.day"].firstMatch.tap()
         app.buttons["在这天记录"].tap()
-        let type = app.textFields["运动类型"]
-        XCTAssertTrue(type.waitForExistence(timeout: 5))
-        type.tap()
-        type.typeText("Walk last month")
+        let note = app.textFields["备注（选填）"]
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        note.tap()
+        note.typeText("Dinner last month")
         app.buttons["保存"].tap()
-        XCTAssertTrue(app.staticTexts["Walk last month"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Dinner last month"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
         app.buttons["今天"].tap()
         XCTAssertTrue(app.buttons["calendar.today"].label.contains("0 条记录"))

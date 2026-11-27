@@ -7,6 +7,7 @@ final class AgentLifecycleTests: XCTestCase {
 
     func testCommandWheelTimelineZoomOnLaunch() {
         let app = XCUIApplication()
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launchEnvironment["SHAKE_UI_TEST_MCP_PORT"] = String(port)
         app.launchEnvironment["SHAKE_UI_TEST_PHOTO_GRID"] = "1"
@@ -17,6 +18,8 @@ final class AgentLifecycleTests: XCTestCase {
         let list = window.descendants(matching: .any)["timeline.recordList"].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 15))
         XCTAssertFalse(window.descendants(matching: .any)["timeline.density"].firstMatch.exists)
+        // Bring the test window forward before synthesizing a pointer-based wheel event.
+        window.buttons["record.filter.all"].click()
         XCUIElement.perform(withKeyModifiers: .command) { list.scroll(byDeltaX: 0, deltaY: -8) }
         let grid = window.descendants(matching: .any)["timeline.photoGrid"].firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 5))
@@ -41,6 +44,7 @@ final class AgentLifecycleTests: XCTestCase {
 
     func testFilteredGalleryDetailArrowNavigation() {
         let app = XCUIApplication()
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launchEnvironment["SHAKE_UI_TEST_MCP_PORT"] = String(port)
         app.launchEnvironment["SHAKE_UI_TEST_PHOTO_GRID"] = "1"
@@ -67,6 +71,7 @@ final class AgentLifecycleTests: XCTestCase {
 
     func testClosingMainWindowKeepsAgentAvailableUntilQuit() throws {
         let app = XCUIApplication()
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launchEnvironment["SHAKE_UI_TEST_MCP_PORT"] = String(port)
         app.launch()
