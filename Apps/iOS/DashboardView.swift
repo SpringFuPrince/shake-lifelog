@@ -13,6 +13,8 @@ struct DashboardView: View {
     @AppStorage("dashboard.weight") private var showsWeight = true
     @AppStorage("dashboard.recent") private var showsRecent = true
 
+    @State private var selectedDay: String?
+
     private let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.firstWeekday = 2
@@ -32,7 +34,7 @@ struct DashboardView: View {
                     greeting
                     shortcuts
                     if showsActivity { activity(now: now) }
-                    if showsRecent { recent(today: today) }
+                    if showsRecent || selectedDay != nil { recent(today: today) }
                     if showsWeight { weightTrend }
                 }
                 .frame(maxWidth: 560, alignment: .leading)
@@ -42,6 +44,7 @@ struct DashboardView: View {
             .background(ShakeTheme.paper.ignoresSafeArea())
             .navigationTitle("拾刻")
             .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: showsActivity) { _, visible in if !visible { selectedDay = nil } }
             .toolbar {
                 Menu {
                     Toggle("记录足迹", isOn: $showsActivity)
@@ -104,16 +107,19 @@ struct DashboardView: View {
                         ForEach(0..<12) { column in
                             if let date = calendar.date(byAdding: .day, value: column * 7 + row, to: start), date <= today {
                                 let count = counts[date.formatted(dayFormat), default: 0]
-                                Circle()
-                                    .fill(count == 0 ? ShakeTheme.separator : ShakeTheme.accent.opacity(min(0.50 + Double(count) * 0.12, 1)))
-                                    .overlay {
-                                        if date == today { Circle().strokeBorder(ShakeTheme.accent, lineWidth: 1) }
-                                    }
-                                    .frame(width: date == today ? 12 : (count == 0 ? 6 : 12),
-                                           height: date == today ? 12 : (count == 0 ? 6 : 12))
-                                    .frame(maxWidth: .infinity, minHeight: 14)
-                                    .accessibilityElement()
-                                    .accessibilityLabel("\(date.formatted(.dateTime.month().day().locale(ShakeTheme.locale)))，\(count) 条记录")
+                                let key = date.formatted(dayFormat)
+                                Button { selectedDay = key } label: {
+                                    ZStack {
+                                        Circle().fill(count == 0 ? ShakeTheme.separator : ShakeTheme.accent.opacity(min(0.50 + Double(count) * 0.12, 1)))
+                                            .frame(width: count == 0 ? 6 : 12, height: count == 0 ? 6 : 12)
+                                        if selectedDay == key || date == today {
+                                            Circle().strokeBorder(ShakeTheme.accent, lineWidth: selectedDay == key ? 2 : 1)
+                                                .frame(width: selectedDay == key ? 21 : 14, height: selectedDay == key ? 21 : 14)
+                                        }
+                                    }.frame(maxWidth: .infinity, minHeight: 25).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                .accessibilityLabel("\(date.formatted(.dateTime.month().day().locale(ShakeTheme.locale)))，\(count) 条记录")
+                                .accessibilityAddTraits(selectedDay == key ? .isSelected : [])
                             } else {
                                 Color.clear.frame(maxWidth: .infinity, minHeight: 14)
                                     .accessibilityHidden(true)
@@ -151,15 +157,18 @@ struct DashboardView: View {
     }
 
     private func recent(today: String) -> some View {
-        let records = store.records.prefix(3)
+        let records = selectedDay.map { day in store.records.filter { $0.captureDay == day } } ?? Array(store.records.prefix(3))
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("最近记录").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Text(selectedDay.map { "\($0) 的记录" } ?? "最近记录").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                Button("时间线", action: onTimeline).font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                Group {
+                    if selectedDay != nil { Button("查看最近") { selectedDay = nil; showsRecent = true } }
+                    else { Button("时间线", action: onTimeline) }
+                }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
             }
             if records.isEmpty {
-                Text("还没有记录").font(.subheadline).foregroundStyle(ShakeTheme.mutedInk)
+                Text(selectedDay == nil ? "还没有记录" : "当天没有记录").font(.subheadline).foregroundStyle(ShakeTheme.mutedInk)
             }
             ForEach(records) { record in
                 recordLink(record, isToday: record.captureDay == today, isFirst: record.id == records.first?.id)
