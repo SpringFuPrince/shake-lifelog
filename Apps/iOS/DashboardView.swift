@@ -120,6 +120,7 @@ struct DashboardView: View {
                                 }.buttonStyle(.plain)
                                 .accessibilityLabel("\(date.formatted(.dateTime.month().day().locale(ShakeTheme.locale)))，\(count) 条记录")
                                 .accessibilityAddTraits(selectedDay == key ? .isSelected : [])
+                                .accessibilityIdentifier(date == today ? "dashboard.footprint.today" : "dashboard.footprint.day")
                             } else {
                                 Color.clear.frame(maxWidth: .infinity, minHeight: 14)
                                     .accessibilityHidden(true)

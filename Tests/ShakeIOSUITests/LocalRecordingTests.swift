@@ -1,6 +1,21 @@
 import XCTest
 
 final class LocalRecordingTests: XCTestCase {
+    func testFootprintSelectsDayAndReturnsToRecentRecords() {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
+        app.launchEnvironment["SHAKE_UI_TEST_PHOTO_GRID"] = "1"
+        app.launch()
+        let today = app.buttons["dashboard.footprint.today"]
+        XCTAssertTrue(today.waitForExistence(timeout: 10))
+        today.tap()
+        let recent = app.buttons["查看最近"]
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        recent.tap()
+        XCTAssertTrue(app.staticTexts["最近记录"].exists)
+        XCTAssertFalse(recent.exists)
+    }
+
     func testTimelinePinchShowsOnlyPhotosAndOpensDetail() {
         let app = XCUIApplication()
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
