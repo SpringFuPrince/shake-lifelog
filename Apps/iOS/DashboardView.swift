@@ -96,10 +96,11 @@ struct DashboardView: View {
         let thisWeek = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
         let start = calendar.date(byAdding: .weekOfYear, value: -11, to: thisWeek) ?? today
         let dayLabels = ["一", "二", "三", "四", "五", "六", "日"]
+        let footprintRowHeight: CGFloat = 20
         let counts = store.records.reduce(into: [String: Int]()) { $0[$1.captureDay, default: 0] += 1 }
         return VStack(alignment: .leading, spacing: 12) {
             Text("记录足迹").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Grid(alignment: .center, horizontalSpacing: 4, verticalSpacing: 6) {
+            Grid(alignment: .center, horizontalSpacing: 4, verticalSpacing: 2) {
                 ForEach(0..<7) { row in
                     GridRow {
                         Text([0, 2, 4, 6].contains(row) ? dayLabels[row] : " ")
@@ -114,15 +115,15 @@ struct DashboardView: View {
                                             .frame(width: count == 0 ? 6 : 12, height: count == 0 ? 6 : 12)
                                         if selectedDay == key || date == today {
                                             Circle().strokeBorder(ShakeTheme.accent, lineWidth: selectedDay == key ? 2 : 1)
-                                                .frame(width: selectedDay == key ? 21 : 14, height: selectedDay == key ? 21 : 14)
+                                                .frame(width: selectedDay == key ? 18 : 14, height: selectedDay == key ? 18 : 14)
                                         }
-                                    }.frame(maxWidth: .infinity, minHeight: 25).contentShape(Rectangle())
+                                    }.frame(maxWidth: .infinity, minHeight: footprintRowHeight).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
                                 .accessibilityLabel("\(date.formatted(.dateTime.month().day().locale(ShakeTheme.locale)))，\(count) 条记录")
                                 .accessibilityAddTraits(selectedDay == key ? .isSelected : [])
                                 .accessibilityIdentifier(date == today ? "dashboard.footprint.today" : "dashboard.footprint.day")
                             } else {
-                                Color.clear.frame(maxWidth: .infinity, minHeight: 14)
+                                Color.clear.frame(maxWidth: .infinity, minHeight: footprintRowHeight)
                                     .accessibilityHidden(true)
                             }
                         }
