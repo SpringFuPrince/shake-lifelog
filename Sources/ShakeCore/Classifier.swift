@@ -8,7 +8,7 @@ public protocol ImageClassifying {
 
 public enum ClassifierError: LocalizedError {
     case invalidLabels
-    public var errorDescription: String? { "暂未识别照片类别，请手动选择" }
+    public var errorDescription: String? { "暂未识别照片类别，可直接保存为日常" }
 }
 
 public struct ShakeClassifier: ImageClassifying {
@@ -39,7 +39,8 @@ public struct ShakeClassifier: ImageClassifying {
                 scores[category] = max(scores[category] ?? 0, Double(observation.confidence))
             }
             guard !scores.isEmpty else { throw ClassifierError.invalidLabels }
-            return Category.allCases
+            return (Category.allCases + [.daily])
+                .filter { scores[$0] != nil }
                 .map { Classification(category: $0, confidence: scores[$0] ?? 0) }
                 .sorted { $0.confidence > $1.confidence }
         }.value
@@ -55,7 +56,7 @@ public struct ShakeClassifier: ImageClassifying {
             (.sport, ["exercise", "treadmill", "sports", "running", "sports watch", "fitness", "cycling", "basketball", "tennis", "dumbbell", "barbell"]),
             (.knowledge, ["book", "document", "text", "magazine", "notebook", "printed page"]),
             (.food, ["food", "meal", "cuisine", "dish", "fruit", "vegetable", "pizza", "rice", "soup", "sandwich", "cake"]),
-            (.mood, ["landscape", "flower", "sunset", "pet", "scenery", "sky", "nature"])
+            (.daily, ["landscape", "flower", "sunset", "pet", "scenery", "sky", "nature"])
         ]
         return vocabulary.first { _, words in
             words.contains { normalized.range(of: "\\b" + $0 + "\\b", options: .regularExpression) != nil }
@@ -69,7 +70,7 @@ public enum ClassificationPolicy {
             return (RecordDraft(capturedAt: date, lastWeight: lastWeight, hasPhoto: true,
                                 needsCategory: true, source: .camera), [], true)
         }
-        return (RecordDraft(category: best.category, capturedAt: date, lastWeight: lastWeight,
+        return (RecordDraft(category: best.confidence >= 0.7 ? best.category : .daily, capturedAt: date, lastWeight: lastWeight,
                             hasPhoto: true, source: .camera),
                 best.confidence < 0.7 ? Array(classifications.prefix(3)) : [], false)
     }

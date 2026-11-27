@@ -6,6 +6,7 @@ struct CalendarView: View {
     let retryMedia: (() -> Void)?
     let records: [LifeRecord]
     @Binding var month: Date
+    @State private var addingRecord = false
     @State private var selectedDay: CalendarDay?
     private let calendar: Calendar = {
         var calendar = Calendar.current
@@ -67,7 +68,20 @@ struct CalendarView: View {
                     }
                 }
                 .navigationTitle(day.date.formatted(.dateTime.month(.wide).day().locale(ShakeTheme.locale)))
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { selectedDay = nil } } }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("完成") { selectedDay = nil } }
+                    ToolbarItem(placement: .primaryAction) { Button("在这天记录") { addingRecord = true } }
+                }
+                .sheet(isPresented: $addingRecord) {
+                    let now = calendar.dateComponents([.hour, .minute], from: .now)
+                    let date = calendar.date(bySettingHour: now.hour ?? 12, minute: now.minute ?? 0,
+                                             second: 0, of: day.date) ?? day.date
+                    RecordEditorView(draft: RecordDraft(category: store.filter ?? .daily, capturedAt: date,
+                                                        lastWeight: store.recentWeight(), needsCategory: store.filter == nil),
+                                     lastWeight: store.recentWeight(), allowsPhotoSelection: true) { draft, photo in
+                        try await store.save(draft, photo: photo)
+                    }.recordSheetSize()
+                }
             }.recordSheetSize()
         }
     }

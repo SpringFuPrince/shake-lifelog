@@ -6,6 +6,8 @@ public struct RecordEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @State var draft: RecordDraft
     @State private var photo: Data?
+    @State private var photoTime: MediaStore.PhotoTimestamp?
+    @State private var loadingPhoto = false
     @State private var selection: PhotosPickerItem?
     @State private var weightInput: String
     @State private var durationInput: String
@@ -47,7 +49,7 @@ public struct RecordEditorView: View {
                             }
                             if photo != nil {
                                 Spacer()
-                                Button("移除照片") { photo = nil; selection = nil; draft.hasPhoto = false }
+                                Button("移除照片") { photo = nil; photoTime = nil; selection = nil; draft.hasPhoto = false }
                             }
                         }
                     }
@@ -60,45 +62,52 @@ public struct RecordEditorView: View {
                         if !alternatives.isEmpty {
                             Text("推荐：" + alternatives.map { $0.category.title }.joined(separator: "、")).font(.caption).foregroundStyle(.secondary)
                         }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(ShakeCore.Category.allCases) { category in
-                                    Button {
-                                        let changed = draft.category != category
-                                        draft.select(category, lastWeight: lastWeight)
-                                        if changed { weightInput = ""; durationInput = "" }
-                                    } label: {
-                                        Label(category.title, systemImage: category.systemImage)
-                                            .padding(.horizontal, 13).padding(.vertical, 9)
-                                            .background(!draft.needsCategory && draft.category == category ? category.color : Color.secondary.opacity(0.09))
-                                            .foregroundStyle(!draft.needsCategory && draft.category == category ? .white : .primary)
-                                            .clipShape(Capsule())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("record.editor.category." + category.rawValue)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 85), spacing: 8)], alignment: .leading, spacing: 8) {
+                            ForEach([ShakeCore.Category.daily] + ShakeCore.Category.allCases) { category in
+                                Button {
+                                    let changed = draft.category != category
+                                    draft.select(category, lastWeight: lastWeight)
+                                    if changed { weightInput = ""; durationInput = "" }
+                                } label: {
+                                    Label(category.title, systemImage: category.systemImage)
+                                        .padding(.horizontal, 13).padding(.vertical, 9)
+                                        .background(draft.category == category ? category.color : Color.secondary.opacity(0.09))
+                                        .foregroundStyle(draft.category == category ? .white : .primary)
+                                        .clipShape(Capsule())
                                 }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("record.editor.category." + category.rawValue)
                             }
                         }
                     }
-                    if !draft.needsCategory { fields.modifier(ShakeCard()) }
-                    if let saveError { Text(saveError).foregroundStyle(.red).font(.footnote) }
-                    if draft.source == .camera {
-                        Text(draft.capturedAt.formatted(ShakeTheme.dateTime()))
-                            .font(.footnote).foregroundStyle(.secondary)
+                    fields.modifier(ShakeCard())
+                    DatePicker("发生时间", selection: Binding(get: { draft.capturedAt }, set: { draft.setEventTime($0) }))
+                        .environment(\.timeZone, draft.timeZone)
+                    if let photoTime {
+                        Button("使用照片拍摄时间 " + photoTime.date.formatted(ShakeTheme.dateTime(in: photoTime.timeZone))) {
+                            draft.setEventTime(photoTime.date, timeZone: photoTime.timeZone)
+                        }
+                    } else if photo != nil && allowsPhotoSelection {
+                        Text("照片没有可读取的拍摄时间，可手选发生时间。").font(.footnote).foregroundStyle(.secondary)
                     }
+                    if let saveError { Text(saveError).foregroundStyle(.red).font(.footnote) }
                 }.padding(20)
             }
             .background(ShakeTheme.paper.ignoresSafeArea())
             .navigationTitle(draft.source == .camera ? "确认记录" : "记录卡片")
             .task(id: selection) {
-                guard let selection else { return }
+                guard let selection else { loadingPhoto = false; return }
+                loadingPhoto = true
                 do {
                     guard let data = try await selection.loadTransferable(type: Data.self) else { throw ShakeError.missingMedia }
                     try Task.checkCancellation()
+                    let timestamp = MediaStore.captureTime(from: data)
+                    photoTime = timestamp
                     photo = data
                     draft.hasPhoto = true
                 } catch is CancellationError {
-                } catch { saveError = error.localizedDescription }
+                } catch { if !Task.isCancelled { saveError = error.localizedDescription } }
+                if !Task.isCancelled { loadingPhoto = false }
             }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -107,7 +116,7 @@ public struct RecordEditorView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isSaving ? "保存中" : "保存") { save() }
-                        .disabled(!draft.canSave || !validNumbers || isSaving)
+                        .disabled(!draft.canSave || !validNumbers || isSaving || loadingPhoto)
                         .fontWeight(.semibold)
                 }
             }
@@ -118,14 +127,17 @@ public struct RecordEditorView: View {
         VStack(alignment: .leading, spacing: 18) {
             switch draft.category {
             case .food:
-                Picker("餐次", selection: confirmed(\.meal)) {
+                Picker("餐次", selection: Binding(get: { draft.payload.meal }, set: { draft.setMeal($0) })) {
                     ForEach(Meal.allCases) { Text($0.title).tag(Optional($0)) }
                 }
                 VStack(alignment: .leading) {
-                    Text("食用情况").font(.subheadline)
-                    Picker("食用情况", selection: Binding(get: { draft.payload.eatenPercent ?? 80 }, set: { draft.payload.eatenPercent = $0; draft.confirmOptions() })) {
-                        ForEach([0, 25, 50, 80, 100], id: \.self) { Text("\($0)%").tag($0) }
-                    }.pickerStyle(.segmented)
+                    Picker("食用情况", selection: Binding(get: { draft.payload.eatenPercent }, set: { draft.setEatenPercent($0) })) {
+                        Text("未记录").tag(nil as Int?)
+                        ForEach(Array(Set([0, 25, 50, 80, 100] + [draft.payload.eatenPercent].compactMap { $0 })).sorted(), id: \.self) { Text("\($0)%").tag(Optional($0)) }
+                    }
+                    if let percent = draft.payload.eatenPercent, draft.payload.eatenPercentConfirmed != true {
+                        Button("确认历史食用比例 \(percent)%（来源未知）") { draft.setEatenPercent(percent) }
+                    }
                 }
                 textField("备注（选填）", keyPath: \.note)
             case .weight:
@@ -147,8 +159,12 @@ public struct RecordEditorView: View {
                 }
                 textField("备注（选填）", keyPath: \.note)
             case .mood:
-                Picker("此刻心情", selection: confirmed(\.mood)) {
+                Picker("此刻心情", selection: Binding(get: { draft.payload.mood }, set: { draft.setMood($0) })) {
+                    Text("未记录").tag(nil as Mood?)
                     ForEach(Mood.allCases) { Text($0.title).tag(Optional($0)) }
+                }
+                if let mood = draft.payload.mood, draft.payload.moodConfirmed != true {
+                    Button("确认历史心情「\(mood.title)」（来源未知）") { draft.setMood(mood) }
                 }
                 textField("想说点什么？（选填）", keyPath: \.note)
             case .knowledge:
@@ -179,13 +195,6 @@ public struct RecordEditorView: View {
         TextEditor(text: Binding(get: { draft.payload[keyPath: keyPath] ?? "" }, set: { draft.payload[keyPath: keyPath] = $0.isEmpty ? nil : $0 }))
             .frame(minHeight: 100).scrollContentBackground(.hidden).background(Color.secondary.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 10))
     }
-    private func confirmed<Value>(_ keyPath: WritableKeyPath<RecordPayload, Value>) -> Binding<Value> {
-        Binding(get: { draft.payload[keyPath: keyPath] }, set: { value in
-            draft.payload[keyPath: keyPath] = value
-            draft.confirmOptions()
-        })
-    }
-
     private var validNumbers: Bool {
         (weightInput.isEmpty || draft.payload.weight != nil) &&
         (durationInput.isEmpty || draft.payload.durationMinutes != nil)

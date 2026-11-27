@@ -64,9 +64,11 @@ public struct CaptureLocation: Codable, Hashable, Sendable {
 public struct RecordPayload: Codable, Equatable, Sendable {
     public var meal: Meal?
     public var eatenPercent: Int?
+    public var eatenPercentConfirmed: Bool?
     public var weight: Double?
     public var weightInherited: Bool?
     public var mood: Mood?
+    public var moodConfirmed: Bool?
     public var intensity: Int?
     public var title: String?
     public var content: String?
@@ -84,15 +86,14 @@ public struct RecordPayload: Codable, Equatable, Sendable {
 
     public static func defaults(for category: Category, at date: Date = .now, timeZone: TimeZone = .current, lastWeight: Double? = nil) -> RecordPayload {
         switch category {
-        case .food: return RecordPayload(meal: Meal.at(date, timeZone: timeZone), eatenPercent: 80)
+        case .food: return RecordPayload(meal: Meal.at(date, timeZone: timeZone))
         case .weight: return RecordPayload(weight: lastWeight, weightInherited: lastWeight != nil)
-        case .mood: return RecordPayload(mood: .calm)
-        case .knowledge, .sport, .daily: return RecordPayload()
+        case .mood, .knowledge, .sport, .daily: return RecordPayload()
         }
     }
 
-    public func preservingText(in category: Category, at date: Date = .now, lastWeight: Double? = nil) -> RecordPayload {
-        var next = Self.defaults(for: category, at: date, lastWeight: lastWeight)
+    public func preservingText(in category: Category, at date: Date = .now, lastWeight: Double? = nil, timeZone: TimeZone = .current) -> RecordPayload {
+        var next = Self.defaults(for: category, at: date, timeZone: timeZone, lastWeight: lastWeight)
         next.note = note; next.title = title; next.content = content; next.tags = tags; next.activity = activity
         next.captureLocation = captureLocation
         return next
@@ -179,9 +180,13 @@ public struct LifeRecord: Codable, Equatable, Identifiable, Sendable {
 
     public var summary: String {
         switch category {
-        case .food: return [payload.meal?.title, payload.eatenPercent.map { "食用 \($0)%" }].compactMap { $0 }.joined(separator: " · ")
+        case .food:
+            let portion = payload.eatenPercent.map { "食用 \($0)%" + (payload.eatenPercentConfirmed == true ? "" : "（来源未知）") }
+            return [payload.meal?.title, portion].compactMap { $0 }.joined(separator: " · ").nonempty ?? "饮食记录"
         case .weight: return payload.weight.map { String(format: "%.1f kg", $0) } ?? "未记录数值"
-        case .mood: return [payload.mood?.title, payload.intensity.map { "强度 \($0)/5" }].compactMap { $0 }.joined(separator: " · ")
+        case .mood:
+            let mood = payload.mood.map { $0.title + (payload.moodConfirmed == true ? "" : "（来源未知）") }
+            return [mood, payload.intensity.map { "强度 \($0)/5" }].compactMap { $0 }.joined(separator: " · ").nonempty ?? "心情记录"
         case .knowledge: return payload.title?.isEmpty == false ? payload.title! : "知识片段"
         case .sport:
             return [payload.activity, payload.durationMinutes.map { "\($0) 分钟" }]
@@ -197,6 +202,8 @@ private extension String {
 
 public struct RecordDraft: Equatable {
     public private(set) var category: Category
+    public private(set) var timeZone: TimeZone = .current
+    private var mealIsSuggested: Bool
     public var capturedAt: Date
     public var payload: RecordPayload
     public var hasPhoto: Bool
@@ -206,27 +213,53 @@ public struct RecordDraft: Equatable {
 
     public init(category: Category = .food, capturedAt: Date = .now, lastWeight: Double? = nil,
                 hasPhoto: Bool = false, needsCategory: Bool = false, source: RecordSource = .manual) {
-        self.category = category
+        self.category = needsCategory ? .daily : category
+        mealIsSuggested = self.category == .food
         self.capturedAt = capturedAt
         self.hasPhoto = hasPhoto
         self.needsCategory = needsCategory
         self.source = source
-        payload = .defaults(for: category, at: capturedAt, lastWeight: lastWeight)
+        payload = .defaults(for: self.category, at: capturedAt, lastWeight: lastWeight)
     }
 
     public init(record: LifeRecord) {
         self.init(category: record.category, capturedAt: record.capturedAt, hasPhoto: record.media != nil, source: record.source)
         payload = record.payload
+        timeZone = record.captureTimeZone
+        mealIsSuggested = false
         optionsConfirmed = true
     }
 
     public mutating func select(_ category: Category, lastWeight: Double? = nil) {
         if self.category != category {
             self.category = category
-            payload = payload.preservingText(in: category, at: capturedAt, lastWeight: lastWeight)
+            mealIsSuggested = category == .food
+            payload = payload.preservingText(in: category, at: capturedAt, lastWeight: lastWeight, timeZone: timeZone)
             optionsConfirmed = false
         }
         needsCategory = false
+    }
+
+    public mutating func setEventTime(_ date: Date, timeZone: TimeZone? = nil) {
+        capturedAt = date
+        if let timeZone { self.timeZone = timeZone }
+        if mealIsSuggested { payload.meal = Meal.at(date, timeZone: self.timeZone) }
+    }
+
+    public mutating func setMeal(_ meal: Meal?) {
+        payload.meal = meal
+        mealIsSuggested = false
+        confirmOptions()
+    }
+
+    public mutating func setEatenPercent(_ percent: Int?) {
+        payload.eatenPercent = percent
+        payload.eatenPercentConfirmed = percent == nil ? nil : true
+    }
+
+    public mutating func setMood(_ mood: Mood?) {
+        payload.mood = mood
+        payload.moodConfirmed = mood == nil ? nil : true
     }
 
     public mutating func confirmOptions() { optionsConfirmed = true }
@@ -241,14 +274,14 @@ public struct RecordDraft: Equatable {
     }
 
     public var canSave: Bool {
-        guard !needsCategory else { return false }
         if let weight = payload.weight, !weight.isFinite || weight <= 0 { return false }
         if let duration = payload.durationMinutes, duration <= 0 { return false }
         if hasPhoto || payload.hasUserContent { return true }
         switch category {
         case .weight: return payloadForSave.weight != nil
         case .sport: return payload.activity?.nonempty != nil || payload.durationMinutes != nil
-        case .food, .mood: return optionsConfirmed
+        case .food: return (optionsConfirmed && payload.meal != nil) || payload.eatenPercent != nil
+        case .mood: return payload.mood != nil || payload.intensity != nil
         case .knowledge, .daily: return false
         }
     }

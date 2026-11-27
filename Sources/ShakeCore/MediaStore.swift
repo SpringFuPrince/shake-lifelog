@@ -17,6 +17,27 @@ public final class MediaStore {
         return root.appendingPathComponent(safe)
     }
 
+    public struct PhotoTimestamp {
+        public let date: Date
+        public let timeZone: TimeZone
+    }
+
+    public static func captureTime(from data: Data, fallbackTimeZone: TimeZone = .current) -> PhotoTimestamp? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
+              let original = exif[kCGImagePropertyExifDateTimeOriginal] as? String else { return nil }
+        let offset = exif[kCGImagePropertyExifOffsetTimeOriginal] as? String
+        let zone = offset.flatMap { TimeZone(identifier: "GMT" + $0) } ?? fallbackTimeZone
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.calendar = Calendar(identifier: .gregorian)
+        parser.timeZone = zone
+        parser.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        guard let date = parser.date(from: original) else { return nil }
+        return PhotoTimestamp(date: date, timeZone: zone)
+    }
+
     public static func captureLocation(from data: Data) -> CaptureLocation? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

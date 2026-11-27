@@ -62,7 +62,7 @@ public final class ShakeStore: ObservableObject {
     public func save(_ draft: RecordDraft, photo: Data?) async throws {
         guard draft.canSave, draft.hasPhoto == (photo != nil) else { throw ShakeError.invalidRecord }
         var record = LifeRecord(category: draft.category, capturedAt: draft.capturedAt,
-                                payload: draft.payloadForSave, source: draft.source)
+                                timezone: draft.timeZone.identifier, payload: draft.payloadForSave, source: draft.source)
         if let photo {
             let media = self.media
             let id = record.id
@@ -89,6 +89,7 @@ public final class ShakeStore: ObservableObject {
         record.category = draft.category
         record.payload = draft.payloadForSave
         record.capturedAt = draft.capturedAt
+        record.timezone = draft.timeZone.identifier
         record.updatedAt = .now
         record.dirty = true
         try repository.save(record)

@@ -48,7 +48,9 @@ final class ShakeCoreTests: XCTestCase {
     }
     func testLowConfidencePolicy() {
         let result = ClassificationPolicy.draft(from: [Classification(category: .mood, confidence: 0.42), Classification(category: .daily, confidence: 0.3)], at: .now, lastWeight: nil)
-        XCTAssertEqual(result.draft.category, .mood)
+        XCTAssertEqual(result.draft.category, .daily)
+        XCTAssertTrue(result.draft.canSave)
+        XCTAssertNil(result.draft.payload.mood)
         XCTAssertEqual(result.alternatives.count, 2)
     }
 
