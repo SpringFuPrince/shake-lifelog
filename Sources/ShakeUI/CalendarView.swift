@@ -4,7 +4,8 @@ import ShakeCore
 struct CalendarView: View {
     @ObservedObject var store: ShakeStore
     let retryMedia: (() -> Void)?
-    @State private var month = Date.now
+    let records: [LifeRecord]
+    @Binding var month: Date
     @State private var selectedDay: CalendarDay?
     private let calendar: Calendar = {
         var calendar = Calendar.current
@@ -25,7 +26,7 @@ struct CalendarView: View {
     private var leadingDays: Int { (calendar.component(.weekday, from: monthStart) - calendar.firstWeekday + 7) % 7 }
     private var days: Range<Int> { calendar.range(of: .day, in: .month, for: month) ?? 1..<1 }
     var body: some View {
-        let recordsByDay = Dictionary(grouping: store.filteredRecords, by: \.captureDay)
+        let recordsByDay = Dictionary(grouping: records, by: \.captureDay)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
@@ -55,7 +56,7 @@ struct CalendarView: View {
                     if let records = recordsByDay[day.date.formatted(dayFormat)], !records.isEmpty {
                         List(records) { record in
                             NavigationLink {
-                                RecordDetailView(store: store, record: record, retryMedia: retryMedia)
+                                RecordDetailView(store: store, record: record, retryMedia: retryMedia, navigationRecords: records)
                             } label: {
                                 RecordRow(store: store, record: record)
                             }
