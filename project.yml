@@ -57,7 +57,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 用于手动将拾刻记录和照片同步到同一 Wi-Fi 下的 Mac。
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 用于自动将拾刻记录和照片同步到同一 Wi-Fi 下已配对的 Mac。
         INFOPLIST_KEY_NSCameraUsageDescription: 用于拍照记录。照片分类在设备上进行。
       configs:
         CloudDevelopment:

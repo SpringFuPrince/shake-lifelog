@@ -106,6 +106,8 @@ private struct MobileTabs: View {
     private enum Page { case home, timeline, camera, settings }
     @ObservedObject var cloud: CloudSettings
     @ObservedObject var store: ShakeStore
+    @StateObject private var lan = LANAutoSync()
+    @Environment(\.scenePhase) private var phase
     @State private var page = Page.home
     @State private var manualDraft: RecordDraft?
 
@@ -119,7 +121,7 @@ private struct MobileTabs: View {
             CameraView(store: store) { page = .home; manual(nil) }
                 .tabItem { Label("拍摄", systemImage: "camera") }.tag(Page.camera)
             SettingsView(cloud: cloud, store: store, localSync: AnyView(
-                NavigationLink { LANSyncView(store: store) } label: { Label("局域网同步", systemImage: "wifi") }
+                NavigationLink { LANSyncView(store: store, sync: lan) } label: { Label("局域网同步", systemImage: "wifi") }
             ))
                 .tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(Page.settings)
         }
@@ -131,8 +133,11 @@ private struct MobileTabs: View {
                 }
             }
         }
-        .onChange(of: store.records) { _, _ in cloud.scheduleLocalChange() }
-        .onChange(of: store.deletedRecords) { _, _ in cloud.scheduleLocalChange() }
+        .onChange(of: store.records) { _, _ in cloud.scheduleLocalChange(); lan.changed() }
+        .onChange(of: store.deletedRecords) { _, _ in cloud.scheduleLocalChange(); lan.changed() }
+        .task(id: phase == .active ? lan.generation : nil) {
+            if phase == .active { await lan.run(store: store) }
+        }
         .onAppear { store.purgeExpired() }
     }
 

@@ -8,6 +8,7 @@ import ShakeUI
 struct ShakeMacApp: App {
     private let setup: Result<CloudSettings, Error>
     private let viewSettings: UserDefaults
+    @StateObject private var receiver = LANReceiver()
     @StateObject private var server: MCPServer
     @NSApplicationDelegateAdaptor(MacDelegate.self) private var delegate
 
@@ -39,7 +40,7 @@ struct ShakeMacApp: App {
         Window("拾刻", id: "main") {
             switch setup {
             case .success(let cloud):
-                MacRoot(cloud: cloud, server: server)
+                MacRoot(cloud: cloud, server: server, receiver: receiver)
                     .defaultAppStorage(viewSettings)
                     .frame(minWidth: 760, minHeight: 520)
                     .preferredColorScheme(.light)
@@ -75,17 +76,19 @@ private struct MacRoot: View {
     @ObservedObject var cloud: CloudSettings
     @ObservedObject var server: MCPServer
 
+    let receiver: LANReceiver
+
     var body: some View {
         Group {
             if cloud.checkingAccount { ProgressView("正在检查 iCloud 账户") }
-            else { MacWorkspace(cloud: cloud, store: cloud.store, server: server).id(ObjectIdentifier(cloud.store)) }
+            else { MacWorkspace(cloud: cloud, store: cloud.store, server: server, receiver: receiver).id(ObjectIdentifier(cloud.store)) }
         }
         .tint(ShakeTheme.accent)
         .environment(\.locale, ShakeTheme.locale)
         .background(ShakeTheme.paper.ignoresSafeArea())
         .task { cloud.start(); server.launchIfNeeded(cloud: cloud) }
         .onChange(of: cloud.checkingAccount) { _, checking in
-            if checking { server.disconnect() }
+            if checking { server.disconnect(); receiver.stop() }
         }
     }
 }
@@ -113,6 +116,7 @@ private struct MacWorkspace: View {
     @ObservedObject var cloud: CloudSettings
     @ObservedObject var store: ShakeStore
     @ObservedObject var server: MCPServer
+    let receiver: LANReceiver
     @State private var selection: Page? = .timeline
 
     var body: some View {
@@ -140,7 +144,7 @@ private struct MacWorkspace: View {
             case .agent: AgentView(store: store, server: server)
             case .settings: SettingsView(cloud: cloud, store: store, localSync: AnyView(
                 NavigationLink {
-                    LANReceiverView(store: store)
+                    LANReceiverView(store: store, receiver: receiver)
                 } label: {
                     Label("局域网同步", systemImage: "wifi")
                 }
@@ -149,7 +153,10 @@ private struct MacWorkspace: View {
         }
         .onChange(of: store.records) { _, _ in cloud.scheduleLocalChange() }
         .onChange(of: store.deletedRecords) { _, _ in cloud.scheduleLocalChange() }
-        .onAppear { store.purgeExpired() }
+        .onAppear {
+            store.purgeExpired()
+            receiver.maintain(repository: store.repository, media: store.media) { store.report { try store.refresh() } }
+        }
     }
 }
 

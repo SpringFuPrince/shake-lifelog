@@ -5,7 +5,7 @@ import SwiftUI
 
 struct LANReceiverView: View {
     @ObservedObject var store: ShakeStore
-    @StateObject private var receiver = LANReceiver()
+    @ObservedObject var receiver: LANReceiver
     @State private var refreshError: String?
 
     var body: some View {
@@ -26,20 +26,14 @@ struct LANReceiverView: View {
                                 .accessibilityLabel("拾刻局域网配对二维码")
                         }
                         Text(pairing.name).font(.headline)
-                        if let expiresAt = receiver.expiresAt {
-                            SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
-                                let remaining = max(0, Int(ceil(expiresAt.timeIntervalSince(context.date))))
-                                Text("二维码有效期剩余 " + String(format: "%d:%02d", remaining / 60, remaining % 60))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Button("停止接收") { receiver.stop() }
+                        Text("配对后，Mac 打开拾刻时会自动接收。iPhone 上的修改、删除、恢复和照片会同步到 Mac。")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Button("关闭接收并解除配对") { receiver.disable(repository: store.repository) }
                     } else {
                         Label("等待开启接收", systemImage: "wifi").font(.headline)
                         Button(receiver.isStarting ? "正在开启…" : "开启接收") {
                             refreshError = nil
-                            receiver.start(importer: LANImporter(repository: store.repository, media: store.media)) {
+                            receiver.maintain(repository: store.repository, media: store.media, enable: true) {
                                 do { try store.refresh() }
                                 catch { refreshError = error.localizedDescription }
                             }
@@ -65,7 +59,6 @@ struct LANReceiverView: View {
         }
         .background(ShakeTheme.paper.ignoresSafeArea())
         .navigationTitle("局域网同步")
-        .onDisappear { receiver.stop() }
     }
 
     private static func qrImage(for code: String) -> NSImage? {

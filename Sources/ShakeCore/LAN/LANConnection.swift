@@ -46,28 +46,35 @@ public enum LANConnection {
     }
 
     public static func synchronize(_ records: [LifeRecord], media: MediaStore, pairing: LANPairing,
-                                   onProgress: @MainActor (LANSyncProgress) -> Void) async throws {
+                                   discover: Bool = false, onProgress: @MainActor (LANSyncProgress) -> Void) async throws {
         var progress = LANSyncProgress()
-        for offset in stride(from: 0, to: records.count, by: LANWire.maxInventoryIDs) {
+        for offset in stride(from: 0, to: max(1, records.count), by: LANWire.maxInventoryIDs) {
             try Task.checkCancellation()
             let batch = records[offset..<min(offset + LANWire.maxInventoryIDs, records.count)]
             let validRecords = batch.filter { UUID(uuidString: $0.id) != nil }
             progress.failed += batch.count - validRecords.count
             let ids = validRecords.map(\.id)
-            let missing = try await missingRecordIDs(ids, pairing: pairing)
+            let inventory = try LANWire.sealVersions(validRecords, pairing: pairing)
+            let reply = try await exchange(inventory, pairing: pairing, responseLimit: LANWire.maxInventoryBytes, discover: discover)
+            let missing = try LANWire.openMissingIDs(reply, request: inventory, offered: ids, pairing: pairing)
             progress.skipped += ids.count - missing.count
             await onProgress(progress)
 
             for record in validRecords where missing.contains(record.id) {
                 try Task.checkCancellation()
                 do {
-                    let item = try await Task.detached(priority: .userInitiated) {
-                        try LANRecord.prepare(record, media: media)
-                    }.value
-                    switch try await request(item, pairing: pairing) {
+                    let metadata = LANRecord(record: record, photo: nil)
+                    var receipt = try await request(metadata, pairing: pairing, discover: discover)
+                    if receipt == .needsPhoto {
+                        let item = try await Task.detached(priority: .utility) {
+                            try LANRecord.prepare(record, media: media)
+                        }.value
+                        receipt = try await request(item, pairing: pairing, discover: discover)
+                    }
+                    switch receipt {
                     case .imported: progress.imported += 1
                     case .skipped: progress.skipped += 1
-                    case .rejected: progress.failed += 1
+                    case .rejected, .needsPhoto: progress.failed += 1
                     }
                 } catch let error as LANSyncError where error == .missingPhoto || error == .recordTooLarge {
                     progress.failed += 1
@@ -84,24 +91,27 @@ public enum LANConnection {
         return try LANWire.openMissingIDs(response, request: request, offered: ids, pairing: pairing)
     }
 
-    public static func request(_ item: LANRecord, pairing: LANPairing) async throws -> LANReceipt {
+    public static func request(_ item: LANRecord, pairing: LANPairing, discover: Bool = false) async throws -> LANReceipt {
         let request = try LANWire.sealRequest(item, pairing: pairing)
-        let response = try await exchange(request, pairing: pairing, responseLimit: LANWire.maxReceiptBytes)
+        let response = try await exchange(request, pairing: pairing, responseLimit: LANWire.maxReceiptBytes, discover: discover)
         return try LANWire.openReceipt(response, request: request, pairing: pairing)
     }
 
-    private static func exchange(_ request: Data, pairing: LANPairing, responseLimit: Int) async throws -> Data {
+    private static func exchange(_ request: Data, pairing: LANPairing, responseLimit: Int, discover: Bool = false) async throws -> Data {
         try Task.checkCancellation()
         let parameters = NWParameters.tcp
         parameters.includePeerToPeer = false
-        let connection = NWConnection(host: NWEndpoint.Host(pairing.host),
-                                      port: NWEndpoint.Port(rawValue: pairing.port)!, using: parameters)
+        let endpoint: NWEndpoint = discover
+            ? .service(name: pairing.serviceName, type: LANPairing.serviceType, domain: "local.", interface: nil)
+            : .hostPort(host: NWEndpoint.Host(pairing.host), port: NWEndpoint.Port(rawValue: pairing.port)!)
+        let connection = NWConnection(to: endpoint, using: parameters)
         connection.start(queue: DispatchQueue.global(qos: .userInitiated))
         defer { connection.cancel() }
         return try await withTaskCancellationHandler {
             try await withThrowingTaskGroup(of: Data.self) { group in
                 group.addTask {
-                    try await send(request, over: connection)
+                    let challenge = try await receive(over: connection, limit: 32)
+                    try await send(LANWire.bind(request, challenge: challenge, pairing: pairing), over: connection)
                     return try await receive(over: connection, limit: responseLimit)
                 }
                 group.addTask {

@@ -23,7 +23,7 @@ public struct LANRecord: Codable, Sendable {
 }
 
 public enum LANReceipt: String, Codable, Sendable {
-    case imported, skipped, rejected
+    case imported, skipped, rejected, needsPhoto
 }
 
 public enum LANWire {
@@ -32,10 +32,66 @@ public enum LANWire {
     public static let maxReceiptBytes = 256
     public static let maxInventoryIDs = 256
     public static let maxInventoryBytes = 12 * 1_024
-    private static let requestContext = Data("shake-lan-v2/record".utf8)
-    private static let receiptContext = Data("shake-lan-v2/receipt".utf8)
-    private static let inventoryContext = Data("shake-lan-v2/inventory".utf8)
-    private static let missingContext = Data("shake-lan-v2/missing".utf8)
+    private static let requestContext = Data("shake-lan-v3/record".utf8)
+    private static let receiptContext = Data("shake-lan-v3/receipt".utf8)
+    private static let inventoryContext = Data("shake-lan-v3/inventory".utf8)
+    private static let missingContext = Data("shake-lan-v3/missing".utf8)
+
+    // A fresh challenge binds each mutation to the live TCP connection.
+    public static func challenge() -> Data {
+        SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    }
+
+    public static func bind(_ request: Data, challenge: Data, pairing: LANPairing) throws -> Data {
+        guard challenge.count == 32 else { throw LANSyncError.invalidTransfer }
+        let tag = HMAC<SHA256>.authenticationCode(for: challenge + request, using: SymmetricKey(data: pairing.secret))
+        return Data(tag) + request
+    }
+
+    public static func unbind(_ message: Data, challenge: Data, pairing: LANPairing) throws -> Data {
+        let request = Data(message.dropFirst(32))
+        guard message.count > 32,
+              HMAC<SHA256>.isValidAuthenticationCode(message.prefix(32), authenticating: challenge + request,
+                                                      using: SymmetricKey(data: pairing.secret)) else {
+            throw LANSyncError.invalidTransfer
+        }
+        return request
+    }
+
+    public static func fingerprint(_ record: LifeRecord) throws -> String {
+        var value = record
+        value.revision = 0
+        value.dirty = false
+        if let refs = value.media {
+            value.media = MediaRefs(original: "", thumbnail: "", preview: "", originalSHA256: refs.originalSHA256)
+        }
+        return Data(SHA256.hash(data: try recordEncoder().encode(value))).base64EncodedString()
+    }
+
+    private static func recordEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(Int64((date.timeIntervalSince1970 * 1_000).rounded()))
+        }
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }
+
+    public static func sealVersions(_ records: [LifeRecord], pairing: LANPairing) throws -> Data {
+        try validateIDs(records.map(\.id), allowEmpty: true)
+        var versions: [String: String] = [:]
+        for record in records { versions[record.id] = try fingerprint(record) }
+        return try seal(ShakeCoding.encoder.encode(versions), pairing: pairing, context: Data("versions".utf8))
+    }
+
+    public static func openVersions(_ bytes: Data, pairing: LANPairing) throws -> [String: String] {
+        guard bytes.count <= maxInventoryIDs * 120 else { throw LANSyncError.invalidTransfer }
+        let payload = try open(bytes, pairing: pairing, context: Data("versions".utf8))
+        let versions = try ShakeCoding.decoder.decode([String: String].self, from: payload)
+        try validateIDs(Array(versions.keys), allowEmpty: true)
+        return versions
+    }
 
     // The authenticated inventory has a small frame limit and carries IDs only.
     public static func sealInventory(_ ids: [String], pairing: LANPairing) throws -> Data {
@@ -75,7 +131,7 @@ public enum LANWire {
 
     public static func sealRequest(_ item: LANRecord, pairing: LANPairing) throws -> Data {
         guard (item.photo?.count ?? 0) <= maxPhotoBytes else { throw LANSyncError.recordTooLarge }
-        let plaintext = try ShakeCoding.encoder.encode(item)
+        let plaintext = try recordEncoder().encode(item)
         guard plaintext.count + 28 <= maxFrameBytes else { throw LANSyncError.recordTooLarge }
         return try seal(plaintext, pairing: pairing, context: requestContext)
     }
@@ -83,7 +139,9 @@ public enum LANWire {
     public static func openRequest(_ bytes: Data, pairing: LANPairing) throws -> LANRecord {
         guard bytes.count <= maxFrameBytes else { throw LANSyncError.recordTooLarge }
         let plaintext = try open(bytes, pairing: pairing, context: requestContext)
-        return try ShakeCoding.decoder.decode(LANRecord.self, from: plaintext)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { try Date(timeIntervalSince1970: Double($0.singleValueContainer().decode(Int64.self)) / 1_000) }
+        return try decoder.decode(LANRecord.self, from: plaintext)
     }
 
     public static func sealReceipt(_ receipt: LANReceipt, request: Data, pairing: LANPairing) throws -> Data {

@@ -30,8 +30,18 @@ public struct LANPairing: Equatable, Sendable {
               let name = fields.first(where: { $0.name == "name" })?.value,
               let encoded = fields.first(where: { $0.name == "key" })?.value,
               let secret = Data(base64Encoded: encoded) else { throw LANSyncError.invalidPairing }
-        guard url.path == "/v2" else { throw LANSyncError.incompatibleVersion }
+        guard url.path == "/v3" else { throw LANSyncError.incompatibleVersion }
         try self.init(host: host, port: port, name: name, secret: secret)
+    }
+
+    public static let serviceType = "_shake-sync._tcp"
+
+    public var serviceName: String {
+        "Shake-" + SHA256.hash(data: secret).prefix(10).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public func relocated(host: String, port: UInt16) throws -> Self {
+        try Self(host: host, port: port, name: name, secret: secret)
     }
 
     public var code: String {
@@ -39,7 +49,7 @@ public struct LANPairing: Equatable, Sendable {
         url.scheme = "shake-lan"
         url.host = host
         url.port = Int(port)
-        url.path = "/v2"
+        url.path = "/v3"
         url.queryItems = [.init(name: "name", value: name), .init(name: "key", value: secret.base64EncodedString())]
         return url.string!
     }
@@ -68,9 +78,9 @@ public enum LANSyncError: LocalizedError, Equatable {
         case .invalidTransfer: "同步数据校验失败。请重新扫码后重试。"
         case .missingPhoto: "这条记录的照片还未就绪，暂时无法发送。"
         case .recordTooLarge: "这条记录或照片超过单条同步大小上限。"
-        case .disconnected: "与 Mac 的连接已断开。请确认两台设备在同一 Wi-Fi，并保持接收页面打开。"
+        case .disconnected: "与 Mac 的连接已断开。请确认两台设备在同一 Wi-Fi，并打开 Mac 拾刻。"
         case .timedOut: "连接 Mac 超时。请检查 Wi-Fi、局域网权限和 Mac 接收状态。"
-        case .receiverUnavailable: "Mac 暂时无法接收。请重新开启接收并扫码。"
+        case .receiverUnavailable: "Mac 暂时无法接收。请检查 Mac 接收状态。"
         }
     }
 }

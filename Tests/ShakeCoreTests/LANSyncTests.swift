@@ -7,7 +7,7 @@ final class LANSyncTests: XCTestCase {
         let pairing = try LANPairing(host: "192.168.1.12", port: 17877, name: "测试 Mac")
         let decoded = try LANPairing(code: pairing.code)
         XCTAssertEqual(decoded, pairing)
-        XCTAssertThrowsError(try LANPairing(code: pairing.code.replacingOccurrences(of: "/v2?", with: "/v1?"))) {
+        XCTAssertThrowsError(try LANPairing(code: pairing.code.replacingOccurrences(of: "/v3?", with: "/v1?"))) {
             XCTAssertEqual($0 as? LANSyncError, .incompatibleVersion)
         }
         XCTAssertThrowsError(try LANPairing(host: "8.8.8.8", port: 17877, name: "远端"))
@@ -45,21 +45,27 @@ final class LANSyncTests: XCTestCase {
         XCTAssertThrowsError(try LANWire.openMissingIDs(unrelated, request: request, offered: ids, pairing: pairing))
     }
 
-    func testImportKeepsOriginalIDAndDoesNotOverwriteExistingOrDeletedRecords() throws {
+    func testPhoneEditsDeletionAndRestorePreserveMacOnlyRecord() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let repository = try RecordRepository(path: root.appendingPathComponent("db.sqlite").path)
-        let media = try MediaStore(root: root.appendingPathComponent("media"))
-        let importer = LANImporter(repository: repository, media: media)
+        let importer = LANImporter(repository: repository, media: try MediaStore(root: root.appendingPathComponent("Media")))
+        let macOnly = LifeRecord(category: .knowledge, payload: RecordPayload(title: "仅 Mac"))
+        try repository.save(macOnly)
         var record = LifeRecord(category: .sport, payload: RecordPayload(activity: "验收散步"))
-        XCTAssertEqual(try importer.importRecord(LANRecord(record: record, photo: nil)), .imported)
+        func send() throws -> LANReceipt { try importer.importRecord(LANRecord(record: record, photo: nil)) }
+        XCTAssertEqual(try send(), .imported)
         record.payload.activity = "更改"
-        XCTAssertEqual(try importer.importRecord(LANRecord(record: record, photo: nil)), .skipped)
-        XCTAssertEqual(try repository.list().map(\.id), [record.id])
-        XCTAssertEqual(try repository.get(record.id)?.payload.activity, "验收散步")
-        try repository.softDelete(record.id)
-        XCTAssertEqual(try importer.importRecord(LANRecord(record: record, photo: nil)), .skipped)
-        XCTAssertTrue(try repository.list().isEmpty)
+        XCTAssertEqual(try send(), .imported)
+        XCTAssertEqual(try repository.get(record.id)?.payload.activity, "更改")
+        record.deletedAt = .now
+        XCTAssertEqual(try send(), .imported)
+        XCTAssertNil(try repository.get(record.id))
+        record.restoredFrom = record.deletedAt
+        record.deletedAt = nil
+        XCTAssertEqual(try send(), .imported)
+        XCTAssertNotNil(try repository.get(record.id))
+        XCTAssertEqual(try repository.get(macOnly.id)?.payload, macOnly.payload)
     }
 
     func testUnreadablePhotoDoesNotLeaveRecordOrFiles() throws {

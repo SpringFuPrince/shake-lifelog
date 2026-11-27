@@ -42,7 +42,14 @@ public final class RecordRepository {
         guard let string else { return nil }
         return try? Self.timestamp.parse(string)
     }
-    private func string(_ date: Date?) -> String? { date?.formatted(Self.timestamp) }
+    private func string(_ date: Date?) -> String? {
+        // Format from the middle of the rounded millisecond so a floating-point
+        // boundary cannot move an already stored timestamp back on a round trip.
+        date.map {
+            let milliseconds = ($0.timeIntervalSince1970 * 1_000).rounded()
+            return Date(timeIntervalSince1970: (milliseconds + 0.5) / 1_000).formatted(Self.timestamp)
+        }
+    }
 
     private func decode(_ row: SQLiteRow) throws -> LifeRecord {
         guard let id = row["id"]?.text, let categoryString = row["category"]?.text, let category = Category(rawValue: categoryString),

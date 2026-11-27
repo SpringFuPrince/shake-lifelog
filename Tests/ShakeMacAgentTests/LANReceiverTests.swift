@@ -25,11 +25,7 @@ final class LANReceiverTests: XCTestCase {
         try mac.repository.database.transaction {
             for record in existing { try mac.repository.save(record) }
         }
-        try mac.repository.softDelete(existing[0].id)
-        var phoneRecords = existing
-        // Keeping references without installing the files proves a duplicate photo is never opened.
-        phoneRecords[0].media = MediaRefs(original: "old/original.jpg", thumbnail: "old/thumb.jpg", preview: "old/preview.jpg")
-        phoneRecords[1].media = phoneRecords[0].media
+        var phoneRecords = try mac.repository.list()
 
         var new = LifeRecord(category: .sport, payload: RecordPayload(activity: "新照片"))
         let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -45,7 +41,7 @@ final class LANReceiverTests: XCTestCase {
         XCTAssertEqual(progress.skipped, existing.count)
         XCTAssertEqual(progress.imported, 1)
         XCTAssertEqual(progress.failed, 0)
-        XCTAssertNil(try mac.repository.get(existing[0].id))
+        XCTAssertNotNil(try mac.repository.get(existing[0].id))
         XCTAssertEqual(try mac.repository.get(new.id)?.payload.activity, "新照片")
         let refs = try XCTUnwrap(try mac.repository.get(new.id)?.media)
         XCTAssertTrue(mac.media.isAvailable(refs))
@@ -56,6 +52,65 @@ final class LANReceiverTests: XCTestCase {
         XCTAssertEqual(progress.imported, 0)
         XCTAssertEqual(progress.failed, 0)
         XCTAssertEqual(receiver.importedCount, 1)
+    }
+
+    @MainActor
+    func testAutomaticReconciliationAfterReceiverRestart() async throws {
+        let address: String
+        do { address = try LANReceiver.localAddress() }
+        catch { throw XCTSkip("The host needs a private IPv4 address") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let phone = try ShakeStore(root: root.appendingPathComponent("phone"))
+        let mac = try ShakeStore(root: root.appendingPathComponent("mac"))
+        let receiver = LANReceiver(port: 0)
+        defer {
+            receiver.stop()
+            try? FileManager.default.removeItem(at: root)
+        }
+        let macOnly = LifeRecord(category: .daily, payload: RecordPayload(note: "Mac only"))
+        try mac.repository.save(macOnly)
+        var record = LifeRecord(category: .sport, payload: RecordPayload(activity: "Before edit"))
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ShakeIOSUITests/Fixtures/checkerboard.png")
+        record.media = try phone.media.process(Data(contentsOf: fixture), recordID: record.id)
+        try phone.repository.save(record)
+
+        let importer = LANImporter(repository: mac.repository, media: mac.media)
+        receiver.start(importer: importer, address: address, onReady: { _ in }) {}
+        for _ in 0..<80 where receiver.isStarting { try await Task.sleep(for: .milliseconds(25)) }
+        let pairing = try XCTUnwrap(receiver.pairing)
+        func synchronize() async throws {
+            try await LANConnection.synchronize(phone.repository.list(includeDeleted: true), media: phone.media,
+                                                pairing: pairing, discover: true) { _ in }
+        }
+        try await synchronize()
+        let firstPhoto = try XCTUnwrap(mac.repository.get(record.id)?.media)
+        XCTAssertTrue(mac.media.isAvailable(firstPhoto))
+
+        receiver.stop()
+        receiver.start(importer: importer, address: address, saved: pairing, onReady: { _ in }) {}
+        for _ in 0..<80 where receiver.isStarting { try await Task.sleep(for: .milliseconds(25)) }
+        record.payload.activity = "After edit"
+        let replacement = fixture.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ClientAcceptance/Fixtures/nutrition-label.png")
+        record.media = try phone.media.process(Data(contentsOf: replacement), recordID: UUID().uuidString)
+        try phone.repository.save(record)
+        try await synchronize()
+        let updated = try XCTUnwrap(mac.repository.get(record.id))
+        XCTAssertEqual(updated.payload.activity, "After edit")
+        let updatedPhoto = try XCTUnwrap(updated.media)
+        XCTAssertNotEqual(updatedPhoto.originalSHA256, firstPhoto.originalSHA256)
+        XCTAssertEqual(updatedPhoto.originalSHA256, record.media?.originalSHA256)
+        XCTAssertTrue(mac.media.isAvailable(updatedPhoto))
+
+        try phone.repository.softDelete(record.id)
+        try await synchronize()
+        XCTAssertNil(try mac.repository.get(record.id))
+        XCTAssertNotNil(try mac.repository.get(record.id, includeDeleted: true)?.deletedAt)
+        try phone.repository.restore(record.id)
+        try await synchronize()
+        XCTAssertNotNil(try mac.repository.get(record.id))
+        XCTAssertNotNil(try mac.repository.get(macOnly.id))
     }
 
     @MainActor

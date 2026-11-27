@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSBonjourServices</key>
+    <array><string>_shake-sync._tcp</string></array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于为在拾刻内拍摄的照片记录拍摄地点。你也可以关闭定位，继续拍照记录。</string>
 	<key>ShakeCloudEnabled</key>
