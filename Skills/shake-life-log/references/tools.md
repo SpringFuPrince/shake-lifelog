@@ -2,7 +2,7 @@
 
 | 工具 | 用途与参数 |
 | --- | --- |
-| `list_categories` | 无参数。检查连接，查看类别和字段。当前类别为 `food`、`weight`、`mood`、`knowledge`、`sport`，也可读历史 `daily`。 |
+| `list_categories` | 无参数。检查连接，查看类别和字段。当前类别为 `food`、`weight`、`mood`、`knowledge`、`sport`，也可读 `daily`（日常）。 |
 | `search_records` | 返回一页完整图文和 `next_cursor`。可选 `from`、`to`、`category`、`keyword`、`order`、`limit`、`cursor`、`photo_size`。 |
 | `get_records` | 传 `ids`，每次 1–12 个，可选 `photo_size`。保留请求顺序并合并重复 ID，找不到的在 `missing_ids`。 |
 

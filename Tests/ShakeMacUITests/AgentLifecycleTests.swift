@@ -39,6 +39,32 @@ final class AgentLifecycleTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["settings.sync.lan"].firstMatch.exists)
     }
 
+    func testFilteredGalleryDetailArrowNavigation() {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
+        app.launchEnvironment["SHAKE_UI_TEST_MCP_PORT"] = String(port)
+        app.launchEnvironment["SHAKE_UI_TEST_PHOTO_GRID"] = "1"
+        app.launch()
+        app.activate()
+        let window = app.windows.firstMatch
+        let search = window.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.click()
+        search.typeText("测试照片")
+        let textRecord = window.descendants(matching: .any)["timeline.record.timeline-fixture-text"].firstMatch
+        XCTAssertFalse(textRecord.exists)
+
+        window.radioButtons["照片"].click()
+        let photo = window.descendants(matching: .any)["timeline.photo.timeline-fixture-photo-0"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        photo.click()
+        XCTAssertTrue(window.buttons["下一条"].waitForExistence(timeout: 5))
+        app.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(window.staticTexts["测试照片 1"].waitForExistence(timeout: 5))
+        app.typeKey(.upArrow, modifierFlags: [])
+        XCTAssertTrue(window.staticTexts["测试照片 0"].waitForExistence(timeout: 5))
+    }
+
     func testClosingMainWindowKeepsAgentAvailableUntilQuit() throws {
         let app = XCUIApplication()
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString

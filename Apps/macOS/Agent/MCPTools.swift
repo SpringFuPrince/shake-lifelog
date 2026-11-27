@@ -116,16 +116,6 @@ struct MCPTools {
         let category: ShakeCore.Category?
         let keyword: String
         let order: Order
-
-        func matches(_ record: LifeRecord) -> Bool {
-            let day = (from != nil || to != nil) ? record.captureDay : ""
-            if let from, day < from { return false }
-            if let to, day > to { return false }
-            if keyword.isEmpty { return true }
-            let fields = record.payload
-            let text = [fields.title, fields.content, fields.note, fields.activity].compactMap { $0 }
-            return (text + (fields.tags ?? [])).contains { $0.localizedCaseInsensitiveContains(keyword) }
-        }
     }
 
     private struct Cursor: Codable {
@@ -155,6 +145,7 @@ struct MCPTools {
             }
             position = cursor.position
         }
+        let criteria = RecordSearch(keyword: filter.keyword, category: filter.category, from: filter.from, through: filter.to)
         var matches: [Row] = []
         let batchSize = 64
         while matches.count <= limit {
@@ -162,7 +153,7 @@ struct MCPTools {
             let batch = try store.repository.recordPage(category: filter.category,
                 capturedFrom: from?.addingTimeInterval(-86_400), capturedBefore: to?.addingTimeInterval(172_800),
                 after: position, oldestFirst: filter.order == .oldest, limit: batchSize)
-            matches.append(contentsOf: batch.filter { filter.matches($0.record) }.prefix(limit + 1 - matches.count))
+            matches.append(contentsOf: batch.filter { criteria.matches($0.record) }.prefix(limit + 1 - matches.count))
             guard batch.count == batchSize, let last = batch.last else { break }
             position = last.position
         }
@@ -213,9 +204,11 @@ struct MCPTools {
         (ShakeCore.Category.allCases + [.daily]).map { category in
             let fields: [String: Any]
             switch category {
-            case .food: fields = ["meal": Meal.allCases.map(\.rawValue), "eatenPercent": "食用比例 0–100"]
+            case .food: fields = ["meal": Meal.allCases.map(\.rawValue), "eatenPercent": "食用比例 0–100",
+                                  "eatenPercentConfirmed": "true 表示用户已确认比例；历史记录可能缺少来源"]
             case .weight: fields = ["weight": "千克", "weightInherited": "是否沿用旧值，true 表示这次未确认测量"]
-            case .mood: fields = ["mood": Mood.allCases.map(\.rawValue), "intensity": "强度 1–5"]
+            case .mood: fields = ["mood": Mood.allCases.map(\.rawValue), "intensity": "强度 1–5",
+                                  "moodConfirmed": "true 表示用户已确认心情；历史记录可能缺少来源"]
             case .knowledge: fields = ["title": "标题", "content": "正文", "tags": "标签列表"]
             case .sport: fields = ["activity": "运动名称", "durationMinutes": "分钟"]
             case .daily: fields = [:]

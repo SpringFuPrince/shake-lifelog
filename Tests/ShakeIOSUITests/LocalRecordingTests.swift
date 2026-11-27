@@ -174,6 +174,29 @@ final class LocalRecordingTests: XCTestCase {
         }
     }
 
+    func testCalendarAddsExerciseToAnEmptyPastDay() {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
+        app.launch()
+        let timeline = app.tabBars.buttons["时间线"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        timeline.tap()
+        app.buttons["record.filter.sport"].tap()
+        app.buttons["日历"].tap()
+        app.buttons["上个月"].tap()
+        app.buttons["calendar.day"].firstMatch.tap()
+        app.buttons["在这天记录"].tap()
+        let type = app.textFields["运动类型"]
+        XCTAssertTrue(type.waitForExistence(timeout: 5))
+        type.tap()
+        type.typeText("Walk last month")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.staticTexts["Walk last month"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        app.buttons["今天"].tap()
+        XCTAssertTrue(app.buttons["calendar.today"].label.contains("0 条记录"))
+    }
+
     func testExerciseRelaunchCalendarEditingAndRecovery() {
         let app = XCUIApplication()
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
@@ -214,7 +237,7 @@ final class LocalRecordingTests: XCTestCase {
         today.tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
-        app.navigationBars.buttons["时间线"].tap()
+        app.buttons["列表"].tap()
 
         entry.tap()
         let activityDetail = app.descendants(matching: .any)["record.detail.activity"].firstMatch
