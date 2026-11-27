@@ -57,7 +57,7 @@ public struct SettingsView: View {
                 }
                 Section("隐私") {
                     Text("照片在设备上分类。照片文件会去除位置元数据，拍摄地点单独保存在记录中，随备份、局域网同步和已启用的 iCloud 同步转移。")
-                    Text("体重和心情保存在设备上。手动同步时，这些记录会发送给配对的 Mac。启用 iCloud 后，也会同步到当前账户的私有数据库。在 Mac 开启本机 MCP 后，同一台 Mac 上的 Agent 可以查询已有的记录和照片预览。")
+                    Text("体重和心情保存在设备上。配对后，通过局域网自动同步的内容包含体重和心情记录。启用 iCloud 后，也会同步到当前账户的私有数据库。在 Mac 开启本机 MCP 后，同一台 Mac 上的 Agent 可以查询已有的记录和照片预览。")
                     Button(ClearTarget.device.title, role: .destructive) { confirmation = .device }
                     if cloud.enabled {
                         Button(ClearTarget.cloud.title, role: .destructive) { confirmation = .cloud }
