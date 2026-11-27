@@ -9,6 +9,14 @@ public struct SettingsView: View {
     @State private var pendingAccount: CloudIdentity?
     @State private var showsEnable = false
     @State private var showsDeleted = false
+    @State private var showsImport = false
+    @State private var pendingRestore: PendingRestore?
+    @State private var restoreMessage: String?
+    private struct PendingRestore: Identifiable {
+        let id = UUID()
+        let file: URL
+        let preview: BackupPreview
+    }
     @State private var showsExport = false
     @State private var export: BackupDocument?
     @State private var confirmation: ClearTarget?
@@ -44,6 +52,8 @@ public struct SettingsView: View {
                 Section("记录与备份") {
                     Button("最近删除") { showsDeleted = true }
                     Button("导出备份") { prepareExport() }
+                    Button("从备份恢复") { showsImport = true }
+                    if let restoreMessage { Text(restoreMessage).font(.footnote) }
                 }
                 Section("隐私") {
                     Text("照片在设备上分类。照片文件会去除位置元数据，拍摄地点单独保存在记录中，随备份、局域网同步和已启用的 iCloud 同步转移。")
@@ -63,6 +73,44 @@ public struct SettingsView: View {
             .navigationTitle(settingsTitle)
         }
         .sheet(isPresented: $showsDeleted) { RecentlyDeletedView(store: store) }
+        .fileImporter(isPresented: $showsImport, allowedContentTypes: [.zip]) { result in
+            do {
+                let source = try result.get()
+                let access = source.startAccessingSecurityScopedResource()
+                defer { if access { source.stopAccessingSecurityScopedResource() } }
+                let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
+                try FileManager.default.copyItem(at: source, to: file)
+                do {
+                    let preview = try BackupManager(repository: store.repository, media: store.media).preview(from: file)
+                    pendingRestore = PendingRestore(file: file, preview: preview)
+                } catch {
+                    try? FileManager.default.removeItem(at: file)
+                    throw error
+                }
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSUserCancelledError {
+            } catch { cloud.error = error.localizedDescription }
+        }
+        .sheet(item: $pendingRestore) { pending in
+            NavigationStack {
+                Form {
+                    LabeledContent("备份记录", value: String(pending.preview.records))
+                    LabeledContent("重复记录", value: String(pending.preview.duplicates))
+                    LabeledContent("照片文件不完整的记录", value: String(pending.preview.incompletePhotos))
+                    Text("合并时保留本机已有记录，仅添加新记录。照片缺失时仍恢复文字与已有图片。").font(.footnote)
+                    Button("合并恢复") {
+                        do {
+                            try BackupManager(repository: store.repository, media: store.media).restore(from: pending.file, mode: .merge)
+                            try store.refresh()
+                            restoreMessage = "已完成合并恢复"
+                        } catch { cloud.error = error.localizedDescription }
+                        pendingRestore = nil
+                    }
+                }
+                .navigationTitle("恢复预览")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { pendingRestore = nil } } }
+            }.recordSheetSize()
+            .onDisappear { try? FileManager.default.removeItem(at: pending.file) }
+        }
         .fileExporter(isPresented: $showsExport, document: export, contentType: .zip,
                       defaultFilename: "Shake-Backup.zip") { result in
             if case .failure(let error) = result { cloud.error = error.localizedDescription }

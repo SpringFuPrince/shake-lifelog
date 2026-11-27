@@ -98,6 +98,30 @@ final class ShakeCoreTests: XCTestCase {
         XCTAssertNil(try repository.get(id)?.deletedAt)
         XCTAssertEqual(try repository.list().count, 1)
     }
+    func testBackupPreviewAndPartialPhotoRestore() throws {
+        let (repository, media, root) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let refs = try media.process(Self.testJPEG(), recordID: "sample")
+        try FileManager.default.removeItem(at: media.url(for: refs.original))
+        try repository.save(LifeRecord(id: "sample", category: .food, payload: RecordPayload(), media: refs))
+        let zip = root.appendingPathComponent("partial.zip")
+        let manager = BackupManager(repository: repository, media: media)
+        try manager.export(to: zip)
+        XCTAssertEqual(try manager.preview(from: zip).duplicates, 1)
+
+        let (freshRepository, freshMedia, freshRoot) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: freshRoot) }
+        let target = BackupManager(repository: freshRepository, media: freshMedia)
+        let preview = try target.preview(from: zip)
+        XCTAssertEqual(preview.records, 1)
+        XCTAssertEqual(preview.duplicates, 0)
+        XCTAssertEqual(preview.incompletePhotos, 1)
+        try target.restore(from: zip, mode: .merge)
+        let restored = try XCTUnwrap(freshRepository.get("sample")?.media)
+        XCTAssertEqual(try freshMedia.data(restored.preview), try media.data(refs.preview))
+        XCTAssertThrowsError(try freshMedia.data(restored.original))
+    }
+
     func testFailedExportPreservesExistingBackup() throws {
         let (repository, media, root) = try makeStore()
         defer { try? FileManager.default.removeItem(at: root) }
