@@ -251,7 +251,8 @@ public struct ReliefDashboard: View {
         let spacing: CGFloat = 16
         let mainWidth = width - sideWidth - spacing
         return VStack(alignment: .leading, spacing: spacing) {
-            desktopHeading
+            desktopSearch(width: min(440, width * 0.48))
+                .frame(maxWidth: .infinity, alignment: .trailing)
             HStack(spacing: spacing) {
                 if let entry = store.records.first(where: { $0.media != nil }) {
                     memoryCover(entry, height: 216)
@@ -274,26 +275,20 @@ public struct ReliefDashboard: View {
         .frame(width: width)
     }
 
-    private var desktopHeading: some View {
-        HStack {
-            Text("记录概览")
-                .font(.system(size: 27, weight: .semibold))
-                .tracking(-0.5)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            Button(action: search) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15, weight: .medium))
-                    .frame(width: 44, height: 37)
-                    .relief(.rect(cornerRadius: 13), inset: true, depth: 3.5)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(KeyPress())
-            .help("搜索记录")
-            .accessibilityLabel("搜索记录")
-            .keyboardShortcut("f", modifiers: .command)
-            .accessibilityIdentifier("relief.desktopSearch")
+    private func desktopSearch(width: CGFloat) -> some View {
+        Button(action: search) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .medium))
+                .padding(.leading, 16)
+                .frame(width: width, height: 42, alignment: .leading)
+                .relief(Capsule(), inset: true, depth: 4)
+                .contentShape(Capsule())
         }
+        .buttonStyle(KeyPress())
+        .help("搜索记录")
+        .accessibilityLabel("搜索记录")
+        .keyboardShortcut("f", modifiers: .command)
+        .accessibilityIdentifier("relief.desktopSearch")
     }
 
     private var weekPanel: some View {
@@ -353,72 +348,50 @@ public struct ReliefDashboard: View {
     }
 
     private func footprintPanel(selectedDay: Date?) -> some View {
-        let calendar = reliefCalendar
-        let count = selectedDay.map { date in
-            store.records.filter { $0.captureDay == reliefDay(date) }.count
-        }
-
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 9) {
-                panelTitle("记录足迹")
-                Spacer(minLength: 4)
-                if let selectedDay, let count {
-                    Text(printed(selectedDay, "M月d日") + " · \(count) 条")
-                } else {
-                    Text("近 12 周")
-                }
-                RoundKey(symbol: "arrow.up.right",
-                         title: selectedDay == nil ? "查看档案" : "打开所选日期的时间线", diameter: 29) {
-                    if let selectedDay { day(reliefDay(selectedDay)) }
-                    else { archive() }
-                }
-                .accessibilityIdentifier("relief.desktopFootprintArchive")
-            }
-            .font(.caption)
+        let title = selectedDay == nil ? "查看档案" : "打开所选日期的时间线"
+        return HStack(spacing: 4) {
             activity(selectedDay: selectedDay)
+            Button {
+                if let selectedDay { day(reliefDay(selectedDay)) }
+                else { archive() }
+            } label: {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 32, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(KeyPress())
+            .help(title)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier("relief.desktopFootprintArchive")
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 12)
-        .frame(height: 184, alignment: .topLeading)
-        .relief(.rect(cornerRadius: 23), depth: 5)
     }
 
     private var breakdownPanel: some View {
         let counts = Dictionary(grouping: store.records, by: \.category).mapValues(\.count)
 
-        return VStack(alignment: .leading, spacing: 11) {
-            HStack {
-                panelTitle("资料概览")
-                Spacer()
-                Text("\(store.records.count) 条")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(Alloy.muted)
-            }
-            HStack(spacing: 5) {
-                ForEach((ShakeCore.Category.allCases + (counts[.daily, default: 0] > 0 ? [.daily] : []))) { topic in
-                    let count = counts[topic, default: 0]
-                    Button { filter(topic) } label: {
-                        VStack(spacing: 8) {
-                            Image(systemName: topic.systemImage)
-                                .font(.system(size: 16, weight: .medium))
-                            Text(count.formatted())
-                                .font(.system(size: 16, weight: .semibold).monospacedDigit())
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 104)
-                        .relief(.rect(cornerRadius: 10), inset: true, depth: 2.2)
-                        .contentShape(Rectangle())
+        return HStack(spacing: 0) {
+            ForEach(ShakeCore.Category.allCases + (counts[.daily, default: 0] > 0 ? [.daily] : [])) { topic in
+                let count = counts[topic, default: 0]
+                Button { filter(topic) } label: {
+                    VStack(spacing: 8) {
+                        Image(systemName: topic.systemImage)
+                            .font(.system(size: 17, weight: .medium))
+                        Text(count.formatted())
+                            .font(.system(size: 18, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Alloy.muted)
                     }
-                    .buttonStyle(KeyPress())
-                    .help(topic.title)
-                    .accessibilityLabel(topic.title + "，\(count) 条记录")
-                    .accessibilityIdentifier("relief.desktopBreakdown." + topic.title)
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(KeyPress())
+                .help(topic.title)
+                .accessibilityLabel(topic.title + "，\(count) 条记录")
+                .accessibilityIdentifier("relief.desktopBreakdown." + topic.title)
             }
         }
-        .padding(15)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 184, alignment: .topLeading)
-        .relief(.rect(cornerRadius: 23), depth: 5)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("分类记录数")
     }
 
     private var trendPanel: some View {
@@ -501,20 +474,19 @@ public struct ReliefDashboard: View {
             }
         }
         .padding(.horizontal, 13)
-        #if os(macOS)
-        .padding(.vertical, 10)
-        .relief(.rect(cornerRadius: 16), inset: true, depth: 4)
-        #else
         .padding(.vertical, 13)
         .relief(.rect(cornerRadius: 25), inset: true, depth: 4)
-        #endif
         .accessibilityElement(children: .contain)
         .accessibilityLabel("近十二周记录足迹")
         .accessibilityIdentifier("relief.footprints")
     }
 
     private var footprintRowHeight: CGFloat {
+        #if os(macOS)
+        19
+        #else
         14
+        #endif
     }
 
     private func footprintDot(_ date: Date, count: Int, today: Bool, selectedDay: Date?) -> some View {

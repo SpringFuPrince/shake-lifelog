@@ -50,6 +50,7 @@ struct ShakeMacApp: App {
             }
         }
         .defaultSize(width: 1200, height: 720)
+        .windowStyle(.hiddenTitleBar)
 
         MenuBarExtra("拾刻", systemImage: "circle.grid.2x2") {
             if case .success(let cloud) = setup { MenuCommands(cloud: cloud, server: server) }
@@ -84,6 +85,7 @@ private struct MacRoot: View {
             else { MacWorkspace(cloud: cloud, store: cloud.store, server: server, receiver: receiver).id(ObjectIdentifier(cloud.store)) }
         }
         .tint(Alloy.ink)
+        .scrollIndicators(.hidden)
         .environment(\.locale, ShakeTheme.locale)
         .background(ShakeTheme.paper.ignoresSafeArea())
         .task { cloud.start(); server.launchIfNeeded(cloud: cloud) }

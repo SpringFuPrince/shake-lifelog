@@ -14,13 +14,23 @@ final class AgentLifecycleTests: XCTestCase {
         app.launch()
         app.activate()
         let window = app.windows.firstMatch
-        XCTAssertTrue(window.staticTexts["记录概览"].waitForExistence(timeout: 10))
-        XCTAssertTrue(window.buttons["relief.memory"].exists)
+        XCTAssertTrue(window.buttons["relief.memory"].waitForExistence(timeout: 10))
+        XCTAssertFalse(window.staticTexts["记录概览"].exists)
+        XCTAssertFalse(window.staticTexts["记录足迹"].exists)
+        XCTAssertFalse(window.staticTexts["资料概览"].exists)
         XCTAssertFalse(window.buttons["拍摄"].exists)
+        let search = window.buttons["relief.desktopSearch"]
+        XCTAssertTrue(search.exists)
+        XCTAssertGreaterThan(search.frame.width, 240)
         let screenshot = XCTAttachment(screenshot: window.screenshot())
         screenshot.name = "ReliefMacWorkspace"
         screenshot.lifetime = .keepAlways
         add(screenshot)
+
+        search.click()
+        XCTAssertTrue(window.textFields["archiveSearch"].waitForExistence(timeout: 5))
+        window.buttons["workspace.page.overview"].click()
+
         window.buttons["workspace.category.sport"].click()
         XCTAssertTrue(window.descendants(matching: .any)["timeline.record.timeline-fixture-photo-0"].firstMatch
             .waitForExistence(timeout: 5))
