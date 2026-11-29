@@ -2,6 +2,8 @@ import SwiftUI
 import ShakeCore
 import PhotosUI
 
+enum EditorFocus: Hashable { case title, note, activity, duration }
+
 public struct RecordEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @State var draft: RecordDraft
@@ -18,12 +20,20 @@ public struct RecordEditorView: View {
     let onSave: (RecordDraft, Data?) async throws -> Void
     @State private var isSaving = false
     @State private var saveError: String?
+    @State private var adjustsTime = false
+    @FocusState private var focus: EditorFocus?
 
     public init(draft: RecordDraft, photo: Data? = nil, alternatives: [Classification] = [],
                 classificationMessage: String? = nil,
                 lastWeight: Double? = nil, allowsPhotoSelection: Bool = false,
+                preservesLegacyCategory: Bool = false,
                 onSave: @escaping (RecordDraft, Data?) async throws -> Void) {
-        _draft = State(initialValue: draft)
+        var form = draft
+        if draft.category == .daily && !preservesLegacyCategory {
+            form.select(.knowledge, lastWeight: lastWeight)
+            form.needsCategory = draft.needsCategory
+        }
+        _draft = State(initialValue: form)
         _photo = State(initialValue: photo)
         _weightInput = State(initialValue: draft.payload.weightInherited == true ? "" : draft.payload.weight.map { String($0) } ?? "")
         _durationInput = State(initialValue: draft.payload.durationMinutes.map { String($0) } ?? "")
@@ -39,61 +49,74 @@ public struct RecordEditorView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if let photo {
-                        RecordPhoto(data: photo).frame(maxWidth: .infinity).frame(height: 200)
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                        RecordPhoto(data: photo)
+                            .frame(maxWidth: .infinity, minHeight: 178, maxHeight: 178)
+                            .clipped()
+                            .clipShape(.rect(cornerRadius: 20))
+                            .padding(4)
+                            .relief(.rect(cornerRadius: 24), inset: true, depth: 5)
                     }
-                    if allowsPhotoSelection {
-                        HStack {
-                            PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
-                                Label(photo == nil ? "添加照片" : "更换照片", systemImage: "photo")
-                            }
-                            if photo != nil {
-                                Spacer()
-                                Button("移除照片") { photo = nil; photoTime = nil; selection = nil; draft.hasPhoto = false }
-                            }
-                        }
+
+                    if draft.needsCategory, let classificationMessage {
+                        Text(classificationMessage).font(.subheadline).foregroundStyle(Alloy.muted)
                     }
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(draft.needsCategory ? "选择记录类别" : "类别")
-                            .font(.headline)
-                        if draft.needsCategory, let classificationMessage {
-                            Text(classificationMessage).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        if !alternatives.isEmpty {
-                            Text("推荐：" + alternatives.map { $0.category.title }.joined(separator: "、")).font(.caption).foregroundStyle(.secondary)
-                        }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 85), spacing: 8)], alignment: .leading, spacing: 8) {
-                            ForEach([ShakeCore.Category.daily] + ShakeCore.Category.allCases) { category in
-                                Button {
-                                    let changed = draft.category != category
-                                    draft.select(category, lastWeight: lastWeight)
-                                    if changed { weightInput = ""; durationInput = "" }
-                                } label: {
-                                    Label(category.title, systemImage: category.systemImage)
-                                        .padding(.horizontal, 13).padding(.vertical, 9)
-                                        .background(draft.category == category ? category.color : Color.secondary.opacity(0.09))
-                                        .foregroundStyle(draft.category == category ? .white : .primary)
-                                        .clipShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("record.editor.category." + category.rawValue)
-                            }
-                        }
+                    if draft.needsCategory, !alternatives.isEmpty {
+                        Text("建议类别 " + suggestedCategories.joined(separator: "、"))
+                            .font(.caption).foregroundStyle(Alloy.muted)
                     }
+                    CategoryBank(selection: draft.needsCategory ? nil : draft.category, editing: true) { category in
+                        RecordFeedback.play(.choice)
+                        focus = nil
+                        let changed = draft.category != category
+                        draft.select(category, lastWeight: lastWeight)
+                        if changed { weightInput = ""; durationInput = "" }
+                    }
+
                     fields.modifier(ShakeCard())
-                    DatePicker("发生时间", selection: Binding(get: { draft.capturedAt }, set: { draft.setEventTime($0) }))
-                        .environment(\.timeZone, draft.timeZone)
+                    HStack(spacing: 12) {
+                        Button {
+                            RecordFeedback.play(.calendar)
+                            focus = nil
+                            adjustsTime = true
+                        } label: {
+                            metadata("发生时间", icon: "clock", detail: draft.capturedAt.formatted(ShakeTheme.dateTime(in: draft.timeZone)))
+                        }
+                        .buttonStyle(KeyPress())
+                        .accessibilityIdentifier("editor.time.open")
+                        if allowsPhotoSelection {
+                            PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
+                                metadata(photo == nil ? "添加照片" : "更换照片", icon: "photo", detail: nil)
+                            }
+                            .buttonStyle(KeyPress())
+                            .simultaneousGesture(TapGesture().onEnded { RecordFeedback.play(.photo); focus = nil })
+                        }
+                    }
+                    if photo != nil && allowsPhotoSelection {
+                        Button("移除照片", role: .destructive) {
+                            RecordFeedback.play(.tap)
+                            photo = nil; photoTime = nil; selection = nil; draft.hasPhoto = false
+                        }
+                        .font(.subheadline)
+                    }
                     if let photoTime {
                         Button("使用照片拍摄时间 " + photoTime.date.formatted(ShakeTheme.dateTime(in: photoTime.timeZone))) {
+                            RecordFeedback.play(.calendar)
                             draft.setEventTime(photoTime.date, timeZone: photoTime.timeZone)
                         }
-                    } else if photo != nil && allowsPhotoSelection {
-                        Text("照片没有可读取的拍摄时间，可手选发生时间。").font(.footnote).foregroundStyle(.secondary)
+                        .font(.subheadline)
                     }
                     if let saveError { Text(saveError).foregroundStyle(.red).font(.footnote) }
                 }.padding(20)
             }
-            .background(ShakeTheme.paper.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .dismissEditingOnOutsideTap(active: focus != nil) { focus = nil }
+            .background(Alloy.canvas.ignoresSafeArea())
+            .sheet(isPresented: $adjustsTime) {
+                OccurrenceEditor(date: draft.capturedAt, zone: draft.timeZone, close: { adjustsTime = false }) { date in
+                    draft.setEventTime(date)
+                    adjustsTime = false
+                }
+            }
             .navigationTitle(draft.source == .camera ? "确认记录" : "记录卡片")
             .task(id: selection) {
                 guard let selection else { loadingPhoto = false; return }
@@ -123,96 +146,117 @@ public struct RecordEditorView: View {
         }
     }
 
+    private func metadata(_ title: String, icon: String, detail: String?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: icon).font(.subheadline.weight(.semibold))
+            if let detail { Text(detail).font(.caption.monospacedDigit()).foregroundStyle(Alloy.muted) }
+        }
+        .frame(maxWidth: .infinity, minHeight: 49, alignment: .leading)
+        .padding(10)
+        .relief(.rect(cornerRadius: 15), inset: true, depth: 3)
+        .contentShape(Rectangle())
+    }
+
+    private var suggestedCategories: [String] {
+        let proposed = Set(alternatives.map { $0.category == .daily ? ShakeCore.Category.knowledge : $0.category })
+        return ShakeCore.Category.allCases.filter { proposed.contains($0) }.map(\.title)
+    }
+
     @ViewBuilder private var fields: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             switch draft.category {
             case .food:
-                Picker("餐次", selection: Binding(get: { draft.payload.meal }, set: { draft.setMeal($0) })) {
-                    ForEach(Meal.allCases) { Text($0.title).tag(Optional($0)) }
-                }
-                VStack(alignment: .leading) {
-                    Picker("食用情况", selection: Binding(get: { draft.payload.eatenPercent }, set: { draft.setEatenPercent($0) })) {
-                        Text("未记录").tag(nil as Int?)
-                        ForEach(Array(Set([0, 25, 50, 80, 100] + [draft.payload.eatenPercent].compactMap { $0 })).sorted(), id: \.self) { Text("\($0)%").tag(Optional($0)) }
-                    }
-                    if let percent = draft.payload.eatenPercent, draft.payload.eatenPercentConfirmed != true {
-                        Button("确认历史食用比例 \(percent)%（来源未知）") { draft.setEatenPercent(percent) }
+                Text("餐次").font(.subheadline.weight(.semibold))
+                choices(Meal.allCases) { meal in
+                    ChoiceKey(title: meal.title, selected: draft.payload.meal == meal) {
+                        RecordFeedback.play(.choice)
+                        draft.setMeal(meal)
                     }
                 }
-                textField("备注（选填）", keyPath: \.note)
+                Text("食用比例").font(.subheadline.weight(.semibold))
+                let existing = [draft.payload.eatenPercent].compactMap { $0 }.filter { $0 > 0 }
+                choices(Array(Set([25, 50, 75, 100] + existing)).sorted()) { percent in
+                    ChoiceKey(title: "\(percent)%", selected: draft.payload.eatenPercent == percent) {
+                        RecordFeedback.play(.choice)
+                        draft.setEatenPercent(draft.payload.eatenPercent == percent ? nil : percent)
+                    }
+                }
+                if let percent = draft.payload.eatenPercent, draft.payload.eatenPercentConfirmed != true {
+                    Button("确认历史食用比例 \(percent)%") { draft.setEatenPercent(percent) }
+                }
+                textField("备注（选填）", keyPath: \.note, key: .note)
             case .weight:
-                TextField("体重（kg）", text: $weightInput)
-                    #if os(iOS)
-                    .keyboardType(.decimalPad)
-                    #endif
-                    .font(.system(.largeTitle, design: .rounded))
+                WeightRuler(weight: $weightInput)
                     .onChange(of: weightInput) { _, value in
                         draft.payload.weight = Double(value.replacingOccurrences(of: ",", with: "."))
                         draft.payload.weightInherited = false
                     }
-                Slider(value: Binding(get: { draft.payloadForSave.weight ?? lastWeight ?? 60 },
-                                      set: { weightInput = String(format: "%.1f", $0) }),
-                       in: 20...300, step: 0.1)
-                    .accessibilityLabel("体重，千克")
                 if let lastWeight {
-                    Button("沿用上次 " + lastWeight.formatted() + " kg") { weightInput = String(lastWeight) }
+                    Button("沿用上次 " + lastWeight.formatted() + " kg") {
+                        RecordFeedback.play(.choice)
+                        weightInput = String(lastWeight)
+                        draft.payload.weight = lastWeight
+                        draft.payload.weightInherited = false
+                    }
                 }
-                textField("备注（选填）", keyPath: \.note)
+                textField("备注（选填）", keyPath: \.note, key: .note)
             case .mood:
-                Picker("此刻心情", selection: Binding(get: { draft.payload.mood }, set: { draft.setMood($0) })) {
-                    Text("未记录").tag(nil as Mood?)
-                    ForEach(Mood.allCases) { Text($0.title).tag(Optional($0)) }
+                choices(Mood.allCases) { mood in
+                    ChoiceKey(title: mood.title, selected: draft.payload.mood == mood) {
+                        RecordFeedback.play(.choice)
+                        draft.setMood(draft.payload.mood == mood ? nil : mood)
+                    }
                 }
                 if let mood = draft.payload.mood, draft.payload.moodConfirmed != true {
-                    Button("确认历史心情「\(mood.title)」（来源未知）") { draft.setMood(mood) }
+                    Button("确认历史心情「\(mood.title)」") { draft.setMood(mood) }
                 }
-                textField("想说点什么？（选填）", keyPath: \.note)
+                textField("想说点什么？（选填）", keyPath: \.note, key: .note)
             case .knowledge:
-                textField("标题（选填）", keyPath: \.title)
-                VStack(alignment: .leading) { Text("内容 / 摘录").font(.subheadline); textEditor(keyPath: \.content) }
-                tagsField
+                textField("标题（选填）", keyPath: \.title, key: .title)
+                textField("内容 / 摘录", keyPath: \.content, key: .note, multiline: true)
             case .sport:
-                textField("运动类型", keyPath: \.activity)
-                TextField("时长（分钟，选填）", text: $durationInput)
-                    #if os(iOS)
-                    .keyboardType(.numberPad)
-                    #endif
-                    .onChange(of: durationInput) { _, value in
-                        draft.payload.durationMinutes = Int(value)
-                    }
-                textField("备注（选填）", keyPath: \.note)
+                textField("运动类型", keyPath: \.activity, key: .activity)
+                DurationControl(duration: $durationInput, focus: $focus)
+                    .onChange(of: durationInput) { _, value in draft.payload.durationMinutes = Int(value) }
+                textField("备注（选填）", keyPath: \.note, key: .note)
             case .daily:
-                VStack(alignment: .leading) { Text("备注").font(.subheadline); textEditor(keyPath: \.note) }
-                tagsField
+                textField("备注", keyPath: \.note, key: .note, multiline: true)
             }
-        }.padding(18)
+        }
+        .padding(15)
     }
 
-    private func textField(_ title: String, keyPath: WritableKeyPath<RecordPayload, String?>) -> some View {
-        TextField(title, text: Binding(get: { draft.payload[keyPath: keyPath] ?? "" }, set: { draft.payload[keyPath: keyPath] = $0.isEmpty ? nil : $0 }))
+    private func choices<T: Hashable, Content: View>(_ values: [T],
+                                                     @ViewBuilder label: @escaping (T) -> Content) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 66), spacing: 8)], spacing: 8) {
+            ForEach(values, id: \.self, content: label)
+        }
     }
-    private func textEditor(keyPath: WritableKeyPath<RecordPayload, String?>) -> some View {
-        TextEditor(text: Binding(get: { draft.payload[keyPath: keyPath] ?? "" }, set: { draft.payload[keyPath: keyPath] = $0.isEmpty ? nil : $0 }))
-            .frame(minHeight: 100).scrollContentBackground(.hidden).background(Color.secondary.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 10))
+
+    private func textField(_ title: String, keyPath: WritableKeyPath<RecordPayload, String?>,
+                           key: EditorFocus, multiline: Bool = false) -> some View {
+        TextField(title, text: Binding(
+            get: { draft.payload[keyPath: keyPath] ?? "" },
+            set: { draft.payload[keyPath: keyPath] = $0.isEmpty ? nil : $0 }
+        ), axis: multiline ? .vertical : .horizontal)
+        .lineLimit(multiline ? 3...9 : 1...1)
+        .textFieldStyle(.plain)
+        .focused($focus, equals: key)
+        .padding(11)
+        .relief(.rect(cornerRadius: 12), inset: true, depth: 2.6)
     }
+
     private var validNumbers: Bool {
         (weightInput.isEmpty || draft.payload.weight != nil) &&
         (durationInput.isEmpty || draft.payload.durationMinutes != nil)
     }
 
-    private var tagsField: some View {
-        TextField("标签，用逗号分隔", text: Binding(
-            get: { draft.payload.tags?.joined(separator: ", ") ?? "" },
-            set: { draft.payload.tags = $0.split(separator: ",").map(String.init) }
-        ))
-    }
-
     private func save() {
-        draft.payload.tags = draft.payload.tags?.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        focus = nil
         isSaving = true
         Task {
-            do { try await onSave(draft, photo); dismiss() }
-            catch { saveError = error.localizedDescription }
+            do { try await onSave(draft, photo); RecordFeedback.play(.save); dismiss() }
+            catch { RecordFeedback.play(.warning); saveError = error.localizedDescription }
             isSaving = false
         }
     }

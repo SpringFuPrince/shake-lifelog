@@ -85,7 +85,7 @@ private struct MobileRoot: View {
                     .id(ObjectIdentifier(cloud.store))
             }
         }
-        .tint(ShakeTheme.accent)
+        .tint(Alloy.ink)
         .preferredColorScheme(.light)
         .environment(\.locale, ShakeTheme.locale)
         .task {
@@ -110,20 +110,48 @@ private struct MobileTabs: View {
     @Environment(\.scenePhase) private var phase
     @State private var page = Page.home
     @State private var manualDraft: RecordDraft?
+    @State private var openRecord: LifeRecord?
+    @State private var archiveID = UUID()
+    @State private var archiveDay: String?
+    @State private var focusSearch = false
+    @State private var detailVisible = false
 
     var body: some View {
-        TabView(selection: $page) {
-            DashboardView(store: store, onTimeline: { page = .timeline }, onManual: { manual($0) },
-                          retryMedia: cloud.enabled ? { cloud.retry() } : nil)
-                .tabItem { Label("首页", systemImage: "house") }.tag(Page.home)
-            TimelineView(store: store, retryMedia: cloud.enabled ? { cloud.retry() } : nil)
-                .tabItem { Label("时间线", systemImage: "clock") }.tag(Page.timeline)
-            CameraView(store: store) { page = .home; manual(nil) }
-                .tabItem { Label("拍摄", systemImage: "camera") }.tag(Page.camera)
-            SettingsView(cloud: cloud, store: store, localSync: AnyView(
-                NavigationLink { LANSyncView(store: store, sync: lan) } label: { Label("局域网同步", systemImage: "wifi") }
-            ))
-                .tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(Page.settings)
+        VStack(spacing: 0) {
+            Group {
+                switch page {
+                case .home:
+                    ReliefDashboard(store: store, open: { openRecord = $0 }, add: { manual($0) },
+                                    archive: { showArchive() }, day: { showArchive(day: $0) },
+                                    search: { showArchive(search: true) })
+                case .timeline:
+                    TimelineView(store: store, retryMedia: retryMedia, initialDay: archiveDay,
+                                 focusSearch: focusSearch, detailVisibility: { detailVisible = $0 })
+                        .id(archiveID)
+                case .camera:
+                    CameraView(store: store) { page = .home; manual(nil) }
+                case .settings:
+                    SettingsView(cloud: cloud, store: store, localSync: AnyView(
+                        NavigationLink {
+                            LANSyncView(store: store, sync: lan)
+                                .toolbar(.visible, for: .navigationBar)
+                        } label: {
+                            Label("局域网同步", systemImage: "wifi")
+                        }
+                    ))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !detailVisible { dock }
+        }
+        .background {
+            if page == .camera { CameraBody().ignoresSafeArea() }
+            else { Alloy.canvas.ignoresSafeArea() }
+        }
+        .sheet(item: $openRecord) { record in
+            NavigationStack {
+                RecordDetailView(store: store, record: record, retryMedia: retryMedia)
+            }
         }
         .sheet(isPresented: Binding(get: { manualDraft != nil }, set: { if !$0 { manualDraft = nil } })) {
             if let manualDraft {
@@ -139,6 +167,57 @@ private struct MobileTabs: View {
             if phase == .active { await lan.run(store: store) }
         }
         .onAppear { store.purgeExpired() }
+    }
+
+    private var retryMedia: (() -> Void)? { cloud.enabled ? { cloud.retry() } : nil }
+
+    private var dock: some View {
+        HStack(spacing: 0) {
+            dockItem(.home, title: "首页", symbol: "house")
+            dockItem(.timeline, title: "时间线", symbol: "rectangle.stack")
+            dockItem(.camera, title: "拍摄", symbol: "camera")
+            dockItem(.settings, title: "我的", symbol: "person")
+        }
+        .padding(.horizontal, 12)
+        .background {
+            if page == .camera { CameraDockWell() }
+            else { Color.clear.relief(Capsule(), inset: true, depth: 5.5) }
+        }
+        .frame(maxWidth: 492)
+        .padding(.horizontal, 24)
+        .padding(.top, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("导航")
+    }
+
+    private func dockItem(_ item: Page, title: String, symbol: String) -> some View {
+        let selected = page == item
+        return Button {
+            if item == .timeline, page != .timeline { showArchive() }
+            else { page = item }
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 24, weight: selected ? .semibold : .regular))
+                    .frame(height: 27)
+                Capsule().fill(selected ? Alloy.ink : .clear).frame(width: 9, height: 2.5)
+            }
+            .foregroundStyle(selected ? Alloy.ink : Alloy.muted)
+            .frame(maxWidth: .infinity, minHeight: 62)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KeyPress())
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("station." + title)
+    }
+
+    private func showArchive(day: String? = nil, search: Bool = false) {
+        archiveDay = day
+        focusSearch = search
+        store.filter = nil
+        archiveID = UUID()
+        page = .timeline
     }
 
     private func manual(_ category: ShakeCore.Category?) {

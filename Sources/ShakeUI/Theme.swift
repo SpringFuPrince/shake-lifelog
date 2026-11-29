@@ -2,15 +2,15 @@ import SwiftUI
 import ShakeCore
 
 public enum ShakeTheme {
-    public static let onAccent = Color.white
-    public static let ink = Color.primary
-    public static let secondary = Color.secondary
+    public static let onAccent = Alloy.onDial
+    public static let ink = Alloy.ink
+    public static let secondary = Alloy.muted
     public static let locale = Locale(identifier: "zh-Hans-CN")
-    public static let accent = Color(red: 46 / 255, green: 71 / 255, blue: 156 / 255) // #2E479C
-    public static let paper = Color.white
-    public static let card = Color(red: 244 / 255, green: 246 / 255, blue: 252 / 255) // #F4F6FC
-    public static let mutedInk = Color(red: 82 / 255, green: 97 / 255, blue: 122 / 255) // #52617A
-    public static let separator = Color(red: 220 / 255, green: 228 / 255, blue: 240 / 255) // #DCE4F0
+    public static let accent = Alloy.dial
+    public static let paper = Alloy.canvas
+    public static let card = Alloy.surface
+    public static let mutedInk = Alloy.muted
+    public static let separator = Alloy.line
 
     public static func dateTime(in zone: TimeZone = .current) -> Date.FormatStyle {
         Date.FormatStyle(locale: locale, timeZone: zone).year().month(.wide).day().hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
@@ -56,7 +56,6 @@ public struct RecordPhoto: View {
 public struct ShakeCard: ViewModifier {
     public init() {}
     public func body(content: Content) -> some View {
-        content.background(ShakeTheme.card).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(ShakeTheme.separator))
+        content.relief(.rect(cornerRadius: 20), depth: 4)
     }
 }

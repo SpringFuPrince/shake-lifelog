@@ -22,39 +22,50 @@ struct CameraView: View {
     private let classifier = ShakeClassifier()
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            if camera.state == .ready {
-                CameraPreview(session: camera.session, onFocus: camera.focus(at:), onPinch: camera.pinch(scale:began:))
-                    .ignoresSafeArea()
-                    .accessibilityHidden(true)
-            }
-            if camera.state == .requesting { Text("正在启动相机…").foregroundStyle(.white).font(.callout) }
-            VStack {
-                Spacer()
-                if processing { Text("正在识别…").font(.caption).padding(10).background(.black.opacity(0.65)).foregroundStyle(.white).clipShape(Capsule()) }
-                if camera.state == .denied || camera.state == .failed { permissionView }
-                VStack(spacing: 12) {
-                    if camera.state == .ready && !camera.zoomStops.isEmpty { zoomControl }
-                    HStack(spacing: 0) {
-                        Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
-                        Button { camera.capture() } label: {
-                            Circle().strokeBorder(.white, lineWidth: 3).frame(width: 76, height: 76)
-                                .overlay { Circle().fill(.white).padding(7) }
-                        }.accessibilityLabel("快门")
-                            .disabled(camera.state != .ready || draft != nil || processing || camera.isCapturing)
-                        Button(action: onManual) {
-                            Image(systemName: "keyboard").font(.title2)
-                                .frame(width: 49, height: 49)
-                                .background(.black.opacity(0.55), in: Circle())
-                        }
-                        .foregroundStyle(.white).accessibilityLabel("手动记录")
-                        .frame(maxWidth: .infinity)
+        GeometryReader { geometry in
+            let width = min(570, max(1, geometry.size.width - 36))
+            let size = min(151, width * 0.43, geometry.size.height * 0.28)
+            VStack(spacing: 15) {
+                ZStack {
+                    CameraFinish.enamel
+                    if camera.state == .ready {
+                        CameraPreview(session: camera.session, onFocus: camera.focus(at:),
+                                      onPinch: camera.pinch(scale:began:))
+                            .accessibilityHidden(true)
                     }
-                    .frame(height: 76)
-                    .buttonStyle(.plain)
-                }.padding(.bottom, 29)
+                    if camera.state == .requesting {
+                        ProgressView().accessibilityLabel("正在启动相机")
+                    }
+                    if processing { ProgressView().tint(.white).accessibilityLabel("正在识别") }
+                    if camera.state == .denied || camera.state == .failed { permissionView }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(.rect(cornerRadius: 30))
+                .padding(6)
+                .background {
+                    RoundedRectangle(cornerRadius: 36)
+                        .fill(CameraFinish.enamel
+                            .shadow(.inner(color: CameraFinish.dark.opacity(0.28), radius: 5, x: 1, y: 4))
+                            .shadow(.inner(color: .white.opacity(0.65), radius: 4, x: -1, y: -3)))
+                }
+                .accessibilityIdentifier("camera.preview")
+
+                ZStack(alignment: .bottomTrailing) {
+                    CameraDial(size: size, zoom: camera.zoom, lens: camera.lens,
+                               canShoot: camera.state == .ready && draft == nil && !processing && !camera.isCapturing && !camera.isSwitching,
+                               zoomTo: camera.setZoom, toggleFacing: camera.toggleFacing, shoot: camera.capture)
+                        .frame(maxWidth: .infinity)
+                    Capsule()
+                        .fill(camera.state == .ready ? CameraFinish.ready : CameraFinish.edge.opacity(0.25))
+                        .frame(width: 17, height: 5)
+                        .padding(12)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
+            .frame(width: width)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear {
             showingCamera = true
@@ -101,42 +112,13 @@ struct CameraView: View {
         }
     }
 
-    private var zoomControl: some View {
-        HStack(spacing: 3) {
-            ForEach(camera.zoomStops, id: \.self) { stop in
-                let selected = abs(camera.zoom - stop) < 0.035
-                Button { camera.setZoom(stop) } label: {
-                    Text(zoomLabel(stop))
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(selected ? Color.black : Color.white)
-                        .padding(.horizontal, 4)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .background(selected ? Color.white : .clear, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("倍率 \(zoomLabel(stop))")
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-            if !camera.zoomStops.contains(where: { abs(camera.zoom - $0) < 0.035 }) {
-                Text(zoomLabel(camera.zoom))
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .accessibilityLabel("当前倍率 \(zoomLabel(camera.zoom))")
-            }
-        }.padding(3).background(.black.opacity(0.67), in: Capsule())
-    }
-
-    private func zoomLabel(_ value: CGFloat) -> String {
-        Double(value).formatted(.number.precision(.fractionLength(0...1))) + "×"
-    }
-
     private var permissionView: some View {
         VStack(spacing: 12) {
             Image(systemName: "camera.fill").font(.largeTitle)
             Text(camera.state == .denied ? "相机权限未开启，也可以手动记录" : "相机暂不可用，也可以手动记录")
             if let reason = camera.error { Text(reason).font(.caption2).opacity(0.8).multilineTextAlignment(.center) }
             HStack(spacing: 12) {
+                Button("手动记录", action: onManual)
                 if camera.state == .denied {
                     Button("去设置开启") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
                         .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)

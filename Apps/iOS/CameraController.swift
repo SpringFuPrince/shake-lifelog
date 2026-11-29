@@ -10,7 +10,8 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
     @Published var error: String?
     @Published private(set) var isCapturing = false
     @Published private(set) var zoom: CGFloat = 1
-    @Published private(set) var zoomStops: [CGFloat] = []
+    @Published private(set) var lens: CameraLens = .rear
+    @Published private(set) var isSwitching = false
     private var zoomRange: ClosedRange<CGFloat> = 1...1
     private var pinchStartZoom: CGFloat = 1
     private var visible = false
@@ -68,11 +69,7 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
     private func performStart() {
         guard wantsRunning else { return }
         if !isConfigured {
-            let deviceTypes: [AVCaptureDevice.DeviceType] = [
-                .builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera, .builtInWideAngleCamera
-            ]
-            guard let device = deviceTypes.lazy.compactMap({ AVCaptureDevice.default($0, for: .video, position: .back) }).first
-                ?? AVCaptureDevice.default(for: .video) else {
+            guard let device = Self.camera(for: .rear) else {
                 DispatchQueue.main.async { self.state = .failed; self.error = "这台设备没有可用的摄像头" }
                 return
             }
@@ -107,7 +104,52 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
         }
     }
 
+    private static func camera(for lens: CameraLens) -> AVCaptureDevice? {
+        let types: [AVCaptureDevice.DeviceType] = lens == .rear
+            ? [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera, .builtInWideAngleCamera]
+            : [.builtInTrueDepthCamera, .builtInWideAngleCamera]
+        let position: AVCaptureDevice.Position = lens == .rear ? .back : .front
+        return types.lazy.compactMap { AVCaptureDevice.default($0, for: .video, position: position) }.first
+    }
+
+    func toggleFacing() -> Bool {
+        guard state == .ready, !isCapturing, !isSwitching else { return false }
+        let next: CameraLens = lens == .rear ? .front : .rear
+        guard let target = Self.camera(for: next) else { return false }
+        isSwitching = true
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.wantsRunning, let input = try? AVCaptureDeviceInput(device: target),
+                  let previous = self.session.inputs.compactMap({ $0 as? AVCaptureDeviceInput }).first else {
+                DispatchQueue.main.async { self.isSwitching = false }
+                return
+            }
+            self.session.beginConfiguration()
+            self.session.removeInput(previous)
+            let changed = self.session.canAddInput(input)
+            if changed {
+                self.session.addInput(input)
+                self.device = target
+            } else {
+                self.session.addInput(previous)
+            }
+            self.session.commitConfiguration()
+            if changed {
+                self.configureZoom(for: target)
+                if let connection = self.output.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
+                    connection.videoRotationAngle = 90
+                }
+            }
+            DispatchQueue.main.async {
+                if changed { self.lens = next }
+                self.isSwitching = false
+            }
+        }
+        return true
+    }
+
     private func configureZoom(for device: AVCaptureDevice) {
+        zoomMultiplier = 1
         let switches = device.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat($0.doubleValue) }
         if #available(iOS 18, *) {
             zoomMultiplier = device.displayVideoZoomFactorMultiplier
@@ -116,26 +158,18 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
             zoomMultiplier = 1 / switches[wideIndex - 1]
         }
         let lower = device.minAvailableVideoZoomFactor * zoomMultiplier
-        let upper = max(lower, min(device.maxAvailableVideoZoomFactor * zoomMultiplier, 10))
+        let upper = max(lower, min(device.maxAvailableVideoZoomFactor * zoomMultiplier, 5))
         let range = lower...upper
         let start = min(max(1, lower), upper)
-        var stops = ([device.minAvailableVideoZoomFactor] + switches).map { $0 * zoomMultiplier }
-        // 2× is a useful crop between the main and telephoto lens when both exist.
-        if let teleIndex = device.constituentDevices.firstIndex(where: { $0.deviceType == .builtInTelephotoCamera }),
-           teleIndex > 0, switches.indices.contains(teleIndex - 1), switches[teleIndex - 1] * zoomMultiplier > 2.2 {
-            stops.append(2)
-        }
-        if switches.isEmpty && range.contains(2) { stops.append(2) }
-        let available = Set(([start] + stops.filter { range.contains($0) })).sorted()
         applyZoom(start, on: device)
         DispatchQueue.main.async {
             self.zoomRange = range
-            self.zoomStops = available
             self.zoom = start
         }
     }
 
     func setZoom(_ target: CGFloat) {
+        guard !isSwitching else { return }
         let value = min(max(target, zoomRange.lowerBound), zoomRange.upperBound)
         guard value != zoom else { return }
         zoom = value
@@ -185,7 +219,7 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
     }
 
     func capture() {
-        guard !isCapturing else { return }
+        guard state == .ready, !isCapturing, !isSwitching else { return }
         isCapturing = true
         shutterTime = .now
         shutterUptime = ProcessInfo.processInfo.systemUptime

@@ -39,38 +39,64 @@ public struct SettingsView: View {
 
     public var body: some View {
         NavigationStack {
-            Form {
-                Section("同步") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(settingsTitle)
+                        .font(.largeTitle.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 0) {
+                        counter("记录", symbol: "rectangle.stack", value: store.records.count)
+                        Rectangle().fill(Alloy.line).frame(width: 1, height: 36).accessibilityHidden(true)
+                        counter("照片", symbol: "photo", value: store.records.filter { $0.media != nil }.count)
+                    }
+                    .padding(.vertical, 15)
+                    .relief(.rect(cornerRadius: 23), inset: true, depth: 4)
+
+                    VStack(spacing: 0) {
+                        NavigationLink { cloudSyncSettings } label: {
+                            settingsRow("iCloud 同步", symbol: "icloud", status: cloud.status)
+                        }
+                        .buttonStyle(KeyPress())
+                        .accessibilityIdentifier("settings.sync.icloud")
+                        if let localSync {
+                            GroovedRule()
+                            localSync.frame(maxWidth: .infinity, minHeight: 49, alignment: .leading)
+                                .buttonStyle(KeyPress())
+                                .accessibilityIdentifier("settings.sync.lan")
+                        }
+                    }
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 3)
+                    .relief(.rect(cornerRadius: 22), depth: 4)
+
+                    VStack(spacing: 0) {
+                        settingsButton("导出备份", symbol: "externaldrive", action: prepareExport)
+                        GroovedRule()
+                        settingsButton("从备份恢复", symbol: "clock.arrow.circlepath") { showsImport = true }
+                        GroovedRule()
+                        settingsButton("最近删除", symbol: "trash") { showsDeleted = true }
+                        if let restoreMessage { Text(restoreMessage).font(.footnote).padding(.bottom, 8) }
+                    }
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 3)
+                    .relief(.rect(cornerRadius: 22), depth: 4)
+
                     NavigationLink {
-                        cloudSyncSettings
+                        storageSettings
                     } label: {
-                        Label("iCloud 同步", systemImage: "icloud")
+                        settingsRow("存储管理", symbol: "internaldrive")
+                            .padding(.horizontal, 15)
+                            .relief(.rect(cornerRadius: 19), depth: 3.5)
                     }
-                    .accessibilityIdentifier("settings.sync.icloud")
-                    if let localSync { localSync.accessibilityIdentifier("settings.sync.lan") }
+                    .buttonStyle(KeyPress())
                 }
-                Section("记录与备份") {
-                    Button("最近删除") { showsDeleted = true }
-                    Button("导出备份") { prepareExport() }
-                    Button("从备份恢复") { showsImport = true }
-                    if let restoreMessage { Text(restoreMessage).font(.footnote) }
-                }
-                Section("隐私") {
-                    Text("照片在设备上分类。照片文件会去除位置元数据，拍摄地点单独保存在记录中，随备份、局域网同步和已启用的 iCloud 同步转移。")
-                    Text("体重和心情保存在设备上。配对后，通过局域网自动同步的内容包含体重和心情记录。启用 iCloud 后，也会同步到当前账户的私有数据库。在 Mac 开启本机 MCP 后，同一台 Mac 上的 Agent 可以查询已有的记录和照片预览。")
-                    Button(ClearTarget.device.title, role: .destructive) { confirmation = .device }
-                    if cloud.enabled {
-                        Button(ClearTarget.cloud.title, role: .destructive) { confirmation = .cloud }
-                    }
-                }
-                .font(.subheadline)
+                .padding(.vertical, 24)
+                .pageWidth(620)
             }
-            #if os(macOS)
-            .formStyle(.grouped)
+            .background(Alloy.canvas.ignoresSafeArea())
+            #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
             #endif
-            .scrollContentBackground(.hidden)
-            .background(ShakeTheme.paper.ignoresSafeArea())
-            .navigationTitle(settingsTitle)
         }
         .sheet(isPresented: $showsDeleted) { RecentlyDeletedView(store: store) }
         .fileImporter(isPresented: $showsImport, allowedContentTypes: [.zip]) { result in
@@ -141,6 +167,55 @@ public struct SettingsView: View {
         } message: { Text(cloud.error ?? "") }
     }
 
+    private func counter(_ title: String, symbol: String, value: Int) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label(title, systemImage: symbol).font(.subheadline).foregroundStyle(Alloy.muted)
+            Text(value.formatted()).font(.largeTitle.weight(.medium).monospacedDigit())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func settingsRow(_ title: String, symbol: String, status: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).frame(width: 23).accessibilityHidden(true)
+            Text(title).font(.subheadline.weight(.medium))
+            Spacer(minLength: 6)
+            if let status { Text(status).font(.caption).foregroundStyle(Alloy.muted) }
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+        }
+        .frame(minHeight: 51)
+        .contentShape(Rectangle())
+    }
+
+    private func settingsButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { settingsRow(title, symbol: symbol) }.buttonStyle(KeyPress())
+    }
+
+    private var storageSettings: some View {
+        Form {
+            Section("本机与备份") {
+                Text("照片文件会去除位置元数据。单独保存的拍摄地点会随备份和同步转移。")
+                Button(ClearTarget.device.title, role: .destructive) { confirmation = .device }
+                if cloud.enabled {
+                    Button(ClearTarget.cloud.title, role: .destructive) { confirmation = .cloud }
+                }
+            }
+            #if os(macOS)
+            Section("本机 MCP") {
+                Text("启动服务后，同一台 Mac 上的 Agent 可以只读查询已有记录和照片。")
+            }
+            #endif
+        }
+        .scrollContentBackground(.hidden)
+        .background(Alloy.canvas)
+        .navigationTitle("存储管理")
+        #if os(iOS)
+        .toolbar(.visible, for: .navigationBar)
+        #endif
+    }
+
     private var settingsTitle: String {
         #if os(macOS)
         "设置"
@@ -177,6 +252,9 @@ public struct SettingsView: View {
         .scrollContentBackground(.hidden)
         .background(ShakeTheme.paper.ignoresSafeArea())
         .navigationTitle("iCloud 同步")
+        #if os(iOS)
+        .toolbar(.visible, for: .navigationBar)
+        #endif
     }
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {

@@ -5,6 +5,30 @@ import XCTest
 final class AgentLifecycleTests: XCTestCase {
     private let port: UInt16 = 17964
 
+    func testReliefWorkspaceUsesStoredRecordsAndOpensSync() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
+        app.launchEnvironment["SHAKE_UI_TEST_MCP_PORT"] = String(port)
+        app.launchEnvironment["SHAKE_UI_TEST_PHOTO_GRID"] = "1"
+        app.launch()
+        app.activate()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.staticTexts["记录概览"].waitForExistence(timeout: 10))
+        XCTAssertTrue(window.buttons["relief.memory"].exists)
+        XCTAssertFalse(window.buttons["拍摄"].exists)
+        let screenshot = XCTAttachment(screenshot: window.screenshot())
+        screenshot.name = "ReliefMacWorkspace"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        window.buttons["workspace.category.sport"].click()
+        XCTAssertTrue(window.descendants(matching: .any)["timeline.record.timeline-fixture-photo-0"].firstMatch
+            .waitForExistence(timeout: 5))
+        XCTAssertFalse(window.descendants(matching: .any)["timeline.record.timeline-fixture-text"].firstMatch.exists)
+        window.buttons["workspace.page.sync"].click()
+        XCTAssertTrue(window.buttons["开启接收"].waitForExistence(timeout: 5))
+    }
+
     func testCommandWheelTimelineZoomOnLaunch() {
         let app = XCUIApplication()
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
@@ -14,6 +38,7 @@ final class AgentLifecycleTests: XCTestCase {
         app.launch()
         app.activate()
         let window = app.windows.firstMatch
+        window.buttons["workspace.page.timeline"].click()
 
         let list = window.descendants(matching: .any)["timeline.recordList"].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 15))
@@ -51,7 +76,8 @@ final class AgentLifecycleTests: XCTestCase {
         app.launch()
         app.activate()
         let window = app.windows.firstMatch
-        let search = window.searchFields.firstMatch
+        window.buttons["workspace.page.timeline"].click()
+        let search = window.textFields["archiveSearch"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.click()
         search.typeText("测试照片")
@@ -78,7 +104,7 @@ final class AgentLifecycleTests: XCTestCase {
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         XCTAssertThrowsError(try statusCode())
-        let agent = window.staticTexts["Agent"].firstMatch
+        let agent = window.buttons["workspace.page.agent"]
         XCTAssertTrue(agent.waitForExistence(timeout: 5))
         agent.click()
         let start = window.buttons["启动服务"]

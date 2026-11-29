@@ -42,16 +42,16 @@ struct ShakeMacApp: App {
             case .success(let cloud):
                 MacRoot(cloud: cloud, server: server, receiver: receiver)
                     .defaultAppStorage(viewSettings)
-                    .frame(minWidth: 760, minHeight: 520)
+                    .frame(minWidth: 890, minHeight: 640)
                     .preferredColorScheme(.light)
             case .failure(let error):
                 ContentUnavailableView("无法打开本机记录", systemImage: "exclamationmark.circle",
                                        description: Text(error.localizedDescription))
             }
         }
-        .defaultSize(width: 1040, height: 700)
+        .defaultSize(width: 1200, height: 720)
 
-        MenuBarExtra("拾刻", systemImage: "camera.aperture") {
+        MenuBarExtra("拾刻", systemImage: "circle.grid.2x2") {
             if case .success(let cloud) = setup { MenuCommands(cloud: cloud, server: server) }
             else { Button("退出拾刻") { NSApp.terminate(nil) } }
         }
@@ -83,7 +83,7 @@ private struct MacRoot: View {
             if cloud.checkingAccount { ProgressView("正在检查 iCloud 账户") }
             else { MacWorkspace(cloud: cloud, store: cloud.store, server: server, receiver: receiver).id(ObjectIdentifier(cloud.store)) }
         }
-        .tint(ShakeTheme.accent)
+        .tint(Alloy.ink)
         .environment(\.locale, ShakeTheme.locale)
         .background(ShakeTheme.paper.ignoresSafeArea())
         .task { cloud.start(); server.launchIfNeeded(cloud: cloud) }
@@ -94,62 +94,32 @@ private struct MacRoot: View {
 }
 
 private struct MacWorkspace: View {
-    private enum Page: String, CaseIterable, Identifiable {
-        case timeline, agent, settings
-        var id: Self { self }
-        var title: String {
-            switch self {
-            case .timeline: "时间线"
-            case .agent: "Agent"
-            case .settings: "设置"
-            }
-        }
-        var icon: String {
-            switch self {
-            case .timeline: "clock"
-            case .agent: "link"
-            case .settings: "gearshape"
-            }
-        }
-    }
+    private enum Page { case overview, timeline, sync, agent, settings }
 
     @ObservedObject var cloud: CloudSettings
     @ObservedObject var store: ShakeStore
     @ObservedObject var server: MCPServer
-    let receiver: LANReceiver
-    @State private var selection: Page? = .timeline
+    @ObservedObject var receiver: LANReceiver
+    @State private var page = Page.overview
+    @State private var archiveID = UUID()
+    @State private var archiveDay: String?
+    @State private var focusSearch = false
+    @State private var openRecord: LifeRecord?
 
     var body: some View {
-        NavigationSplitView {
-            List(Page.allCases, selection: $selection) { page in
-                Label(page.title, systemImage: page.icon)
-                    .font(.body.weight(.medium))
-                    .accessibilityIdentifier("workspace.page.\(page.rawValue)")
-                    .tag(page)
+        HStack(spacing: 0) {
+            sidebar
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            categoryRail
+        }
+        .padding(.horizontal, 17)
+        .padding(.top, 16)
+        .padding(.bottom, 22)
+        .sheet(item: $openRecord) { record in
+            NavigationStack {
+                RecordDetailView(store: store, record: record, retryMedia: retryMedia, navigationRecords: store.records)
             }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .background(ShakeTheme.card)
-            .safeAreaInset(edge: .bottom) {
-                Label(cloud.enabled ? "iCloud · " + cloud.status : "本机存储", systemImage: cloud.enabled ? "icloud" : "externaldrive")
-                    .font(.caption).foregroundStyle(ShakeTheme.mutedInk).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .background(ShakeTheme.card)
-            }
-            .navigationTitle("拾刻")
-            .navigationSplitViewColumnWidth(min: 170, ideal: 205, max: 250)
-        } detail: {
-            switch selection ?? .timeline {
-            case .timeline: TimelineView(store: store, retryMedia: cloud.enabled ? { cloud.retry() } : nil)
-            case .agent: AgentView(store: store, server: server)
-            case .settings: SettingsView(cloud: cloud, store: store, localSync: AnyView(
-                NavigationLink {
-                    LANReceiverView(store: store, receiver: receiver)
-                } label: {
-                    Label("局域网同步", systemImage: "wifi")
-                }
-            ))
-            }
+            .frame(minWidth: 530, minHeight: 570)
         }
         .onChange(of: store.records) { _, _ in cloud.scheduleLocalChange() }
         .onChange(of: store.deletedRecords) { _, _ in cloud.scheduleLocalChange() }
@@ -157,6 +127,116 @@ private struct MacWorkspace: View {
             store.purgeExpired()
             receiver.maintain(repository: store.repository, media: store.media) { store.report { try store.refresh() } }
         }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch page {
+        case .overview:
+            ReliefDashboard(store: store, open: { openRecord = $0 }, add: { archive(category: $0) },
+                            archive: { archive() }, day: { archive(day: $0) }, search: { archive(search: true) },
+                            filter: { archive(category: $0) }, utility: { page = $0 == .sync ? .sync : .agent },
+                            syncStatus: syncStatus, agentStatus: server.status.label)
+        case .timeline:
+            TimelineView(store: store, retryMedia: retryMedia, initialDay: archiveDay, focusSearch: focusSearch)
+                .id(archiveID)
+        case .sync:
+            NavigationStack { LANReceiverView(store: store, receiver: receiver) }
+        case .agent:
+            NavigationStack { AgentView(store: store, server: server) }
+        case .settings:
+            SettingsView(cloud: cloud, store: store, localSync: AnyView(
+                NavigationLink { LANReceiverView(store: store, receiver: receiver) } label: {
+                    Label("局域网同步", systemImage: "wifi")
+                }
+            ))
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "rectangle.split.2x1")
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: 40, height: 40)
+                .relief(.rect(cornerRadius: 12), inset: true, depth: 3)
+                .padding(.bottom, 10)
+                .accessibilityHidden(true)
+            sidebarItem(.overview, title: "首页", symbol: "house", id: "overview")
+            sidebarItem(.timeline, title: "档案", symbol: "rectangle.stack", id: "timeline")
+            sidebarItem(.sync, title: "同步", symbol: "arrow.triangle.2.circlepath", id: "sync")
+            sidebarItem(.agent, title: "Agent", symbol: "terminal", id: "agent")
+            Spacer(minLength: 12)
+            sidebarItem(.settings, title: "设置", symbol: "gearshape", id: "settings")
+        }
+        .padding(8)
+        .padding(.vertical, 6)
+        .frame(width: 72)
+        .relief(.rect(cornerRadius: 25), depth: 5.5)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("导航")
+    }
+
+    private func sidebarItem(_ item: Page, title: String, symbol: String, id: String) -> some View {
+        let selected = page == item
+        return Button {
+            if item == .timeline { archive() } else { page = item }
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 17, weight: .medium)).accessibilityHidden(true)
+                Text(title).font(.caption.weight(selected ? .semibold : .regular))
+            }
+            .foregroundStyle(selected ? Alloy.ink : Alloy.muted)
+            .frame(maxWidth: .infinity, minHeight: 53)
+            .background {
+                if selected { Color.clear.relief(.rect(cornerRadius: 14), inset: true, depth: 3.8) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KeyPress())
+        .help(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("workspace.page." + id)
+    }
+
+    private var categoryRail: some View {
+        VStack(spacing: 13) {
+            ForEach(ShakeCore.Category.allCases) { category in
+                let selected = page == .timeline && store.filter == category
+                Button { archive(category: category) } label: {
+                    Image(systemName: category.systemImage)
+                        .font(.system(size: 22, weight: selected ? .semibold : .medium))
+                        .frame(width: 42, height: 42)
+                        .background {
+                            if selected { Color.clear.relief(Circle(), inset: true, depth: 3) }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(KeyPress(sinksOnPress: !selected))
+                .help(category.title + "档案")
+                .accessibilityLabel(category.title + "档案")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("workspace.category." + category.rawValue)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 17)
+        .frame(width: 61)
+        .relief(.rect(cornerRadius: 23), depth: 5)
+    }
+
+    private var retryMedia: (() -> Void)? { cloud.enabled ? { cloud.retry() } : nil }
+
+    private var syncStatus: String {
+        if receiver.isStarting { return "正在开启" }
+        if receiver.pairing != nil { return "接收已开启" }
+        return receiver.message == nil ? "未开启" : "接收异常"
+    }
+
+    private func archive(day: String? = nil, search: Bool = false, category: ShakeCore.Category? = nil) {
+        archiveDay = day
+        focusSearch = search
+        store.filter = category
+        archiveID = UUID()
+        page = .timeline
     }
 }
 

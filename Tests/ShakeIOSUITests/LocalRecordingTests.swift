@@ -6,14 +6,36 @@ final class LocalRecordingTests: XCTestCase {
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launchEnvironment["SHAKE_UI_TEST_PHOTO_GRID"] = "1"
         app.launch()
-        let today = app.buttons["dashboard.footprint.today"]
-        XCTAssertTrue(today.waitForExistence(timeout: 10))
-        today.tap()
-        let recent = app.buttons["查看最近"]
-        XCTAssertTrue(recent.waitForExistence(timeout: 5))
-        recent.tap()
-        XCTAssertTrue(app.staticTexts["最近记录"].exists)
-        XCTAssertFalse(recent.exists)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日"
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: .now)!
+        let emptyDay = Calendar.current.date(byAdding: .day, value: -4, to: .now)!
+        let recorded = app.buttons.matching(NSPredicate(format: "label == %@", formatter.string(from: yesterday) + "，1 条记录")).firstMatch
+        let empty = app.buttons.matching(NSPredicate(format: "label == %@", formatter.string(from: emptyDay) + "，0 条记录")).firstMatch
+        XCTAssertTrue(recorded.waitForExistence(timeout: 10))
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "ReliefPhoneDashboard"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        XCTAssertFalse(empty.isEnabled)
+        recorded.tap()
+        XCTAssertTrue(recorded.isSelected)
+        XCTAssertTrue(app.buttons["dashboard.latest"].label.contains("测试照片 6"))
+        XCTAssertTrue(empty.isEnabled)
+        empty.tap()
+        XCTAssertFalse(empty.isEnabled)
+        XCTAssertFalse(app.buttons["dashboard.latest"].label.contains("测试照片 6"))
+
+        recorded.tap()
+        app.buttons["dashboard.openArchive"].tap()
+        let add = app.buttons["archive.addButton"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        XCTAssertEqual(add.label, "当天补记")
+        app.buttons["station.首页"].tap()
+        app.buttons["station.时间线"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        XCTAssertEqual(add.label, "手动记录")
     }
 
     func testTimelinePinchShowsOnlyPhotosAndOpensDetail() {
@@ -21,7 +43,7 @@ final class LocalRecordingTests: XCTestCase {
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launchEnvironment["SHAKE_UI_TEST_PHOTO_GRID"] = "1"
         app.launch()
-        let timeline = app.tabBars.buttons["时间线"]
+        let timeline = app.buttons["station.时间线"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 10))
         timeline.tap()
 
@@ -51,7 +73,7 @@ final class LocalRecordingTests: XCTestCase {
         add(gridScreenshot)
         older.tap()
         XCTAssertTrue(app.images["record.detail.photo"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons["时间线"].tap()
+        app.buttons["relief.back"].tap()
         first.pinch(withScale: 2.1, velocity: 1.0)
         XCTAssertTrue(list.waitForExistence(timeout: 5))
         list.swipeDown()
@@ -66,7 +88,7 @@ final class LocalRecordingTests: XCTestCase {
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launch()
 
-        let camera = app.tabBars.buttons["拍摄"]
+        let camera = app.buttons["station.拍摄"]
         XCTAssertTrue(camera.waitForExistence(timeout: 10))
         camera.tap()
         XCTAssertFalse(app.buttons["手动记"].exists)
@@ -74,7 +96,7 @@ final class LocalRecordingTests: XCTestCase {
         let fallback = app.buttons["手动记录"]
         XCTAssertTrue(fallback.waitForExistence(timeout: 10))
         fallback.tap()
-        XCTAssertTrue(app.staticTexts["选择记录类别"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["record.editor.category.sport"].waitForExistence(timeout: 5))
         app.buttons["record.editor.category.sport"].tap()
         let activity = app.textFields["运动类型"]
         XCTAssertTrue(activity.waitForExistence(timeout: 5))
@@ -94,14 +116,14 @@ final class LocalRecordingTests: XCTestCase {
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launchEnvironment["SHAKE_UI_TEST_TIMELINE_FIXTURE"] = "1"
         app.launch()
-        let timeline = app.tabBars.buttons["时间线"]
+        let timeline = app.buttons["station.时间线"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 10))
 
         let clock = ContinuousClock()
         let latest = app.staticTexts["Timeline fixture 10000"]
         var samples: [Double] = []
         for _ in 0..<5 {
-            app.tabBars.buttons["首页"].tap()
+            app.buttons["station.首页"].tap()
             let start = clock.now
             timeline.tap()
             XCTAssertTrue(latest.waitForExistence(timeout: 5))
@@ -111,7 +133,7 @@ final class LocalRecordingTests: XCTestCase {
         print("Timeline first row (10,000 records, five simulator UI switches): \(samples.sorted()) ms")
         latest.tap()
         XCTAssertTrue(app.buttons["编辑"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons["时间线"].tap()
+        app.buttons["relief.back"].tap()
         app.swipeUp()
         XCTAssertFalse(latest.isHittable)
     }
@@ -121,7 +143,7 @@ final class LocalRecordingTests: XCTestCase {
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launch()
 
-        let settings = app.tabBars.buttons["我的"]
+        let settings = app.buttons["station.我的"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
         let sync = app.buttons["局域网同步"]
@@ -141,7 +163,7 @@ final class LocalRecordingTests: XCTestCase {
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launch()
 
-        let sport = app.buttons["运动"]
+        let sport = app.buttons["quick.sport"]
         XCTAssertTrue(sport.waitForExistence(timeout: 10))
         sport.tap()
         let addPhoto = app.buttons["添加照片"]
@@ -155,14 +177,15 @@ final class LocalRecordingTests: XCTestCase {
 
         app.terminate()
         app.launch()
-        app.tabBars.buttons["时间线"].tap()
+        app.buttons["station.时间线"].tap()
         let record = app.staticTexts["运动记录"]
         XCTAssertTrue(record.waitForExistence(timeout: 5))
         record.tap()
         XCTAssertTrue(app.images["record.detail.photo"].waitForExistence(timeout: 5))
 
         if ProcessInfo.processInfo.environment["SHAKE_EXPORT_FIXTURE"] == "1" {
-            app.tabBars.buttons["我的"].tap()
+            app.buttons["relief.back"].tap()
+            app.buttons["station.我的"].tap()
             let export = app.buttons["导出备份"]
             XCTAssertTrue(export.waitForExistence(timeout: 5))
             export.tap()
@@ -174,27 +197,55 @@ final class LocalRecordingTests: XCTestCase {
         }
     }
 
+    func testReliefEditorTogglesPortionAndOpensTimeWheels() {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
+        app.launch()
+        let food = app.buttons["quick.food"]
+        XCTAssertTrue(food.waitForExistence(timeout: 10))
+        food.tap()
+        let portion = app.buttons["50%"]
+        XCTAssertTrue(portion.waitForExistence(timeout: 5))
+        portion.tap()
+        XCTAssertTrue(portion.isSelected)
+        portion.tap()
+        XCTAssertFalse(portion.isSelected)
+
+        app.buttons["editor.time.open"].tap()
+        let wheel = app.descendants(matching: .any)["editor.clock.minute"].firstMatch
+        XCTAssertTrue(wheel.waitForExistence(timeout: 5))
+        let initial = wheel.value as? String
+        wheel.swipeUp(velocity: .slow)
+        XCTAssertNotEqual(wheel.value as? String, initial)
+        app.buttons["editor.time.apply"].tap()
+        XCTAssertTrue(app.buttons["editor.time.open"].waitForExistence(timeout: 5))
+    }
+
     func testCalendarAddsMealToAnEmptyPastDay() {
         let app = XCUIApplication()
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launch()
-        let timeline = app.tabBars.buttons["时间线"]
+        let timeline = app.buttons["station.时间线"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 10))
         timeline.tap()
-        app.buttons["record.filter.food"].tap()
-        app.buttons["日历"].tap()
+        app.buttons["archive.calendarButton"].tap()
         app.buttons["上个月"].tap()
-        app.buttons["calendar.day"].firstMatch.tap()
-        app.buttons["在这天记录"].tap()
+        let date = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "archive.calendar.day.")).firstMatch
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        date.tap()
+        app.buttons["archive.addButton"].tap()
+        app.buttons["record.editor.category.food"].tap()
         let note = app.textFields["备注（选填）"]
         XCTAssertTrue(note.waitForExistence(timeout: 5))
         note.tap()
         note.typeText("Dinner last month")
         app.buttons["保存"].tap()
         XCTAssertTrue(app.staticTexts["Dinner last month"].waitForExistence(timeout: 5))
-        app.buttons["完成"].tap()
-        app.buttons["今天"].tap()
-        XCTAssertTrue(app.buttons["calendar.today"].label.contains("0 条记录"))
+        XCTAssertEqual(app.buttons["archive.addButton"].label, "当天补记")
+        app.buttons["archive.calendarButton"].tap()
+        let today = app.buttons.matching(NSPredicate(format: "identifier == %@", todayIdentifier())).firstMatch
+        if !today.exists { app.buttons["下个月"].tap() }
+        XCTAssertTrue(today.label.contains("0 条记录"))
     }
 
     func testExerciseRelaunchCalendarEditingAndRecovery() {
@@ -202,7 +253,7 @@ final class LocalRecordingTests: XCTestCase {
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launch()
 
-        let exercise = app.buttons["运动"]
+        let exercise = app.buttons["quick.sport"]
         XCTAssertTrue(exercise.waitForExistence(timeout: 10))
         exercise.tap()
         let type = app.textFields["运动类型"]
@@ -216,28 +267,17 @@ final class LocalRecordingTests: XCTestCase {
         let latest = app.buttons["dashboard.latest"]
         XCTAssertTrue(latest.waitForExistence(timeout: 5))
         XCTAssertTrue(latest.label.contains("Evening walk"))
-        let timeline = app.tabBars.buttons["时间线"]
+        let timeline = app.buttons["station.时间线"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 10))
         timeline.tap()
         let entry = app.staticTexts["Evening walk"]
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["record.filter.all"].label.contains("全部"))
-
-        app.buttons["日历"].tap()
-        let today = app.buttons["calendar.today"]
+        app.buttons["archive.calendarButton"].tap()
+        let today = app.buttons.matching(NSPredicate(format: "identifier == %@", todayIdentifier())).firstMatch
         XCTAssertTrue(today.waitForExistence(timeout: 5))
-        app.buttons["record.filter.food"].tap()
-        XCTAssertTrue(today.label.contains("0 条记录"))
-        today.tap()
-        XCTAssertTrue(app.staticTexts["这天没有该类别的记录"].waitForExistence(timeout: 5))
-        XCTAssertFalse(entry.exists)
-        app.buttons["完成"].tap()
-        app.buttons["record.filter.all"].tap()
         XCTAssertTrue(today.label.contains("1 条记录"))
         today.tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        app.buttons["完成"].tap()
-        app.buttons["列表"].tap()
 
         entry.tap()
         let activityDetail = app.descendants(matching: .any)["record.detail.activity"].firstMatch
@@ -245,9 +285,13 @@ final class LocalRecordingTests: XCTestCase {
         XCTAssertTrue(activityDetail.waitForExistence(timeout: 5))
         XCTAssertFalse(durationDetail.exists)
         app.buttons["编辑"].tap()
-        let duration = app.textFields["时长（分钟，选填）"]
+        let increase = app.buttons["editor.duration.next"]
+        XCTAssertTrue(increase.waitForExistence(timeout: 5))
+        increase.tap()
+        increase.tap()
+        app.buttons["editor.duration.edit"].tap()
+        let duration = app.textFields["editor.duration.value"]
         XCTAssertTrue(duration.waitForExistence(timeout: 5))
-        duration.tap()
         duration.typeText("25")
         app.buttons["保存"].tap()
         let edited = app.staticTexts["Evening walk · 25 分钟"]
@@ -255,13 +299,21 @@ final class LocalRecordingTests: XCTestCase {
         app.buttons["删除"].tap()
         app.buttons["删除记录"].tap()
 
-        let deleted = app.navigationBars.buttons["最近删除"]
+        let add = app.buttons["archive.addButton"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.press(forDuration: 0.8)
+        let deleted = app.buttons["最近删除"]
         XCTAssertTrue(deleted.waitForExistence(timeout: 5))
         XCTAssertFalse(edited.exists)
         deleted.tap()
         XCTAssertTrue(edited.waitForExistence(timeout: 5))
         app.buttons["恢复"].tap()
         app.buttons["完成"].tap()
-        XCTAssertTrue(edited.waitForExistence(timeout: 5))
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+    }
+
+    private func todayIdentifier() -> String {
+        let day = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash))
+        return "archive.calendar.day." + day
     }
 }

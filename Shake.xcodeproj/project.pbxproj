@@ -12,7 +12,6 @@
 		191AEE03017414F80778E195 /* ShakeCore in Frameworks */ = {isa = PBXBuildFile; productRef = C6B20AB1D6FFC89E4CCEC295 /* ShakeCore */; };
 		1D01B2DE89A6B232F42ED5A7 /* LANReceiverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FECF7A1729F61D8E8AF78C6 /* LANReceiverView.swift */; };
 		220C3326076B815607DDB7EF /* LANSyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91D7F3BD40A91D5B7F16DE58 /* LANSyncView.swift */; };
-		2411E7D8E064CA41184BBC4B /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71058FFD557EE52F3D6594D0 /* DashboardView.swift */; };
 		27418058975E44D8F50B090B /* ShakeMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD02D4B19F741245532E5DA3 /* ShakeMacApp.swift */; };
 		3032A083578517792EB6C655 /* CameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A793AF1EEBFB553628594CA4 /* CameraView.swift */; };
 		42940642796037A82C1FF7E7 /* MCPServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD620F16BE55CA1AFFC175DF /* MCPServer.swift */; };
@@ -24,6 +23,8 @@
 		986A0747C192FF5ADA36FC59 /* ShakeIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7F3190AEE79B9965597C143 /* ShakeIOSApp.swift */; };
 		9924FA40AFA777B2F3FCCF3F /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = D7124FC2D13F4EED941211A0 /* AppIcon.icns */; };
 		B6585650870AB87BEDBE0610 /* CameraController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 432E477DA04C643047AC6C2F /* CameraController.swift */; };
+		64AA73F561A047B9B0B9E3F0 /* CameraKnobModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1B2472CD06D4896A6C7B626 /* CameraKnobModel.swift */; };
+		018B1C88A772483FB3A9C446 /* CameraDial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65116E4C5084463BBEDFD65D /* CameraDial.swift */; };
 		C4011AFACDAED84921296BBD /* LANReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 552746743FBBB7A02DBAE4AE /* LANReceiver.swift */; };
 		C7900FE7F116BA198F15D6FD /* LANScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EECCDA51F4B081F13984248 /* LANScanner.swift */; };
 		D903B9B64864F825C68CA8F0 /* ShakeUI in Frameworks */ = {isa = PBXBuildFile; productRef = 6C5582BBCF2E8594ED905002 /* ShakeUI */; };
@@ -56,12 +57,13 @@
 		2E2CD1DAD46CEBA5D0A51841 /* MCPTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPTools.swift; sourceTree = "<group>"; };
 		3B11792403C0AB2D52ABEB9B /* AgentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentView.swift; sourceTree = "<group>"; };
 		432E477DA04C643047AC6C2F /* CameraController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraController.swift; sourceTree = "<group>"; };
+		D1B2472CD06D4896A6C7B626 /* CameraKnobModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraKnobModel.swift; sourceTree = "<group>"; };
+		65116E4C5084463BBEDFD65D /* CameraDial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraDial.swift; sourceTree = "<group>"; };
 		4FECF7A1729F61D8E8AF78C6 /* LANReceiverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LANReceiverView.swift; sourceTree = "<group>"; };
 		552746743FBBB7A02DBAE4AE /* LANReceiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LANReceiver.swift; sourceTree = "<group>"; };
 		5D1D52F49D2BF5BD3882263A /* Shake-macOS-UI-Tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Shake-macOS-UI-Tests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		5D6E82A41FDED32A951F7B79 /* shake-life-log */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "shake-life-log"; path = "Skills/shake-life-log"; sourceTree = SOURCE_ROOT; };
 		7001FA06BB5E640C3D73B950 /* Shake-macOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Shake-macOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
-		71058FFD557EE52F3D6594D0 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
 		91D7F3BD40A91D5B7F16DE58 /* LANSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LANSyncView.swift; sourceTree = "<group>"; };
 		A793AF1EEBFB553628594CA4 /* CameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraView.swift; sourceTree = "<group>"; };
 		B6AE6D34081CE388642B844E /* AgentLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentLifecycleTests.swift; sourceTree = "<group>"; };
@@ -158,9 +160,10 @@
 			isa = PBXGroup;
 			children = (
 				432E477DA04C643047AC6C2F /* CameraController.swift */,
+				D1B2472CD06D4896A6C7B626 /* CameraKnobModel.swift */,
+				65116E4C5084463BBEDFD65D /* CameraDial.swift */,
 				604DA475214B4F448FB8B573 /* CaptureLocationTracker.swift */,
 				A793AF1EEBFB553628594CA4 /* CameraView.swift */,
-				71058FFD557EE52F3D6594D0 /* DashboardView.swift */,
 				D7F3190AEE79B9965597C143 /* ShakeIOSApp.swift */,
 				303B600225E08498E5D67464 /* LAN */,
 				1049ABDC2CDBC2F33E21460E /* Resources */,
@@ -391,9 +394,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				B6585650870AB87BEDBE0610 /* CameraController.swift in Sources */,
+				64AA73F561A047B9B0B9E3F0 /* CameraKnobModel.swift in Sources */,
+				018B1C88A772483FB3A9C446 /* CameraDial.swift in Sources */,
 				BEA92C8D6DE446159CD7CB32 /* CaptureLocationTracker.swift in Sources */,
 				3032A083578517792EB6C655 /* CameraView.swift in Sources */,
-				2411E7D8E064CA41184BBC4B /* DashboardView.swift in Sources */,
 				C7900FE7F116BA198F15D6FD /* LANScanner.swift in Sources */,
 				220C3326076B815607DDB7EF /* LANSyncView.swift in Sources */,
 				986A0747C192FF5ADA36FC59 /* ShakeIOSApp.swift in Sources */,

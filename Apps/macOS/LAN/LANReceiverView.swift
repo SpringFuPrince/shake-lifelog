@@ -11,6 +11,7 @@ struct LANReceiverView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                Text("局域网同步").font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 Text("让 iPhone 和 Mac 连接同一 Wi-Fi。在 iPhone 的「我的 → 局域网同步」扫描二维码。")
                     .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 16) {
@@ -23,6 +24,8 @@ struct LANReceiverView: View {
                                 .frame(width: 224, height: 224)
                                 .padding(12)
                                 .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                                .padding(5)
+                                .relief(.rect(cornerRadius: 17), inset: true, depth: 3)
                                 .accessibilityLabel("拾刻局域网配对二维码")
                         }
                         Text(pairing.name).font(.headline)
@@ -58,7 +61,7 @@ struct LANReceiverView: View {
             .frame(maxWidth: .infinity)
         }
         .background(ShakeTheme.paper.ignoresSafeArea())
-        .navigationTitle("局域网同步")
+
     }
 
     private static func qrImage(for code: String) -> NSImage? {
