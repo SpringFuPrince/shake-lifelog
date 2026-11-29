@@ -43,6 +43,7 @@ public struct TimelineView: View {
     @State private var frameCache = FrameCache()
     #if os(iOS)
     @State private var zoomEnabled = false
+    @State private var phonePinch: TimelinePhonePinch?
     #endif
     @State private var zoomSession: ZoomSession?
     @State private var finishTask: Task<Void, Never>?
@@ -394,6 +395,7 @@ public struct TimelineView: View {
             .onDisappear {
                 #if os(iOS)
                 zoomEnabled = false
+                phonePinch = nil
                 #endif
                 finishTask?.cancel()
                 zoomSession?.cancel()
@@ -441,6 +443,9 @@ public struct TimelineView: View {
         case let .began(point, scrollBy):
             finishTask?.cancel()
             zoomSession?.cancel()
+            #if os(iOS)
+            phonePinch = makePhonePinch()
+            #endif
             let photoIDs = Set(photos.map(\.id))
             let closest = frameCache.frames.filter { photoIDs.contains($0.key) }.min { first, second in
                 distance(first.value, from: point) < distance(second.value, from: point)
@@ -450,6 +455,9 @@ public struct TimelineView: View {
         case .delta(let delta):
             scaleBy(delta, proxy: proxy)
         case .ended:
+            #if os(iOS)
+            phonePinch = nil
+            #endif
             settleZoom()
         }
     }
@@ -460,8 +468,20 @@ public struct TimelineView: View {
         return dx * dx + dy * dy
     }
 
+    #if os(iOS)
+    private func makePhonePinch() -> TimelinePhonePinch {
+        TimelinePhonePinch(startingZoom: zoom, gallery: Self.galleryThreshold...Self.maximumZoom)
+    }
+    #endif
+
     private func scaleBy(_ delta: Double, proxy: ScrollViewProxy) {
+        #if os(iOS)
+        var pinch = phonePinch ?? makePhonePinch()
+        let next = pinch.target(from: zoom, delta: delta)
+        if phonePinch != nil { phonePinch = pinch }
+        #else
         let next = min(Self.maximumZoom, max(0, zoom + delta))
+        #endif
         guard next != zoom else { return }
         let switchesView = inGallery != (next >= Self.galleryThreshold)
         withAnimation(switchesView && !reduceMotion ? .easeOut(duration: 0.18) : nil) { zoom = next }
@@ -566,7 +586,7 @@ public struct TimelineView: View {
                                     .background { markPhoto(record.id) }
                                     .id(record.id)
                                     .zIndex(zoomSession?.recordID == record.id ? 1 : 0)
-                                    .accessibilityLabel("\(record.category.title)，\(record.summary)，\(record.capturedAt.formatted(ShakeTheme.clock(in: record.captureTimeZone)))")
+                                    .accessibilityLabel(photoLabel(for: record))
                                     .accessibilityIdentifier("timeline.photo.\(record.id)")
                                 }
                             }
@@ -582,6 +602,15 @@ public struct TimelineView: View {
             .frame(width: viewport.size.width, height: viewport.size.height)
             .accessibilityIdentifier("timeline.photoGrid")
         }
+    }
+
+    private func photoLabel(for record: LifeRecord) -> String {
+        #if os(iOS)
+        let title = record.category == .food ? record.phoneListTitle : record.summary
+        #else
+        let title = record.summary
+        #endif
+        return "\(record.category.title)，\(title)，\(record.capturedAt.formatted(ShakeTheme.clock(in: record.captureTimeZone)))"
     }
 
     private func dayTitle(_ day: String) -> String {

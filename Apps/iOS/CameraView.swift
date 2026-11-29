@@ -33,9 +33,6 @@ struct CameraView: View {
                                       onPinch: camera.pinch(scale:began:))
                             .accessibilityHidden(true)
                     }
-                    if camera.state == .requesting {
-                        ProgressView().accessibilityLabel("正在启动相机")
-                    }
                     if processing { ProgressView().tint(.white).accessibilityLabel("正在识别") }
                     if camera.state == .denied || camera.state == .failed { permissionView }
                 }

@@ -33,9 +33,14 @@ public struct RecordEditorView: View {
             form.select(.knowledge, lastWeight: lastWeight)
             form.needsCategory = draft.needsCategory
         }
+        #if os(iOS)
+        if !preservesLegacyCategory { Self.prefillWeight(in: &form, lastWeight: lastWeight) }
+        _weightInput = State(initialValue: form.payload.weight.map { String($0) } ?? "")
+        #else
+        _weightInput = State(initialValue: form.payload.weightInherited == true ? "" : form.payload.weight.map { String($0) } ?? "")
+        #endif
         _draft = State(initialValue: form)
         _photo = State(initialValue: photo)
-        _weightInput = State(initialValue: draft.payload.weightInherited == true ? "" : draft.payload.weight.map { String($0) } ?? "")
         _durationInput = State(initialValue: draft.payload.durationMinutes.map { String($0) } ?? "")
         self.alternatives = alternatives
         self.classificationMessage = classificationMessage
@@ -69,7 +74,15 @@ public struct RecordEditorView: View {
                         focus = nil
                         let changed = draft.category != category
                         draft.select(category, lastWeight: lastWeight)
-                        if changed { weightInput = ""; durationInput = "" }
+                        if changed {
+                            #if os(iOS)
+                            Self.prefillWeight(in: &draft, lastWeight: lastWeight)
+                            weightInput = draft.payload.weight.map { String($0) } ?? ""
+                            #else
+                            weightInput = ""
+                            #endif
+                            durationInput = ""
+                        }
                     }
 
                     fields.modifier(ShakeCard())
@@ -188,9 +201,11 @@ public struct RecordEditorView: View {
             case .weight:
                 WeightRuler(weight: $weightInput)
                     .onChange(of: weightInput) { _, value in
+                        guard draft.category == .weight else { return }
                         draft.payload.weight = Double(value.replacingOccurrences(of: ",", with: "."))
                         draft.payload.weightInherited = false
                     }
+                #if os(macOS)
                 if let lastWeight {
                     Button("沿用上次 " + lastWeight.formatted() + " kg") {
                         RecordFeedback.play(.choice)
@@ -199,6 +214,7 @@ public struct RecordEditorView: View {
                         draft.payload.weightInherited = false
                     }
                 }
+                #endif
                 textField("备注（选填）", keyPath: \.note, key: .note)
             case .mood:
                 choices(Mood.allCases) { mood in
@@ -245,6 +261,16 @@ public struct RecordEditorView: View {
         .padding(11)
         .relief(.rect(cornerRadius: 12), inset: true, depth: 2.6)
     }
+
+    #if os(iOS)
+    private static func prefillWeight(in draft: inout RecordDraft, lastWeight: Double?) {
+        guard draft.category == .weight,
+              draft.payload.weight == nil || draft.payload.weightInherited == true,
+              let weight = lastWeight, weight.isFinite, weight > 0 else { return }
+        draft.payload.weight = weight
+        draft.payload.weightInherited = false
+    }
+    #endif
 
     private var validNumbers: Bool {
         (weightInput.isEmpty || draft.payload.weight != nil) &&

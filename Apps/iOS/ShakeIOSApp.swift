@@ -198,8 +198,8 @@ private struct MobileTabs: View {
         } label: {
             VStack(spacing: 6) {
                 Image(systemName: symbol)
-                    .font(.system(size: 24, weight: selected ? .semibold : .regular))
-                    .frame(height: 27)
+                    .font(.system(size: 20, weight: .regular))
+                    .frame(height: 23)
                 Capsule().fill(selected ? Alloy.ink : .clear).frame(width: 9, height: 2.5)
             }
             .foregroundStyle(selected ? Alloy.ink : Alloy.muted)

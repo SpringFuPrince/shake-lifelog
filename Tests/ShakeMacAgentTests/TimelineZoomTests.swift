@@ -2,6 +2,25 @@ import XCTest
 @testable import ShakeUI
 
 final class TimelineZoomTests: XCTestCase {
+    func testPhonePinchNeedsAnotherInwardGestureAtSmallestTileSize() {
+        let gallery = 0.28...4.28
+        var first = TimelinePhonePinch(startingZoom: 2, gallery: gallery)
+        let smallest = first.target(from: 2, delta: 4)
+        XCTAssertEqual(smallest, gallery.upperBound)
+        XCTAssertEqual(first.target(from: smallest, delta: 1), smallest)
+
+        var second = TimelinePhonePinch(startingZoom: smallest, gallery: gallery)
+        XCTAssertEqual(second.target(from: smallest, delta: 0.12), smallest)
+        XCTAssertEqual(second.target(from: smallest, delta: 0.13), 0)
+        XCTAssertEqual(second.target(from: 0, delta: 1), 0)
+    }
+
+    func testPhonePinchCannotLeaveGalleryByEnlargingPhotos() {
+        let gallery = 0.28...4.28
+        var pinch = TimelinePhonePinch(startingZoom: gallery.upperBound, gallery: gallery)
+        XCTAssertEqual(pinch.target(from: gallery.upperBound, delta: -6), gallery.lowerBound)
+    }
+
     func testPhotoCrossingARowResizesAndMovesDuringZoom() {
         let two = TimelinePhotoLayout(columns: 2).tileFrame(at: 2, width: 320)
         let middle = TimelinePhotoLayout(columns: 2.5).tileFrame(at: 2, width: 320)

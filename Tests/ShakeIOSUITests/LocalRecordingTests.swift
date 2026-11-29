@@ -74,10 +74,38 @@ final class LocalRecordingTests: XCTestCase {
         older.tap()
         XCTAssertTrue(app.images["record.detail.photo"].waitForExistence(timeout: 5))
         app.buttons["relief.back"].tap()
-        first.pinch(withScale: 2.1, velocity: 1.0)
+        grid.pinch(withScale: 2.1, velocity: 1.0)
+        XCTAssertTrue(grid.exists, "Enlarging the photos keeps the grid open")
+        grid.pinch(withScale: 0.24, velocity: -1.0)
+        XCTAssertTrue(grid.exists, "The gesture that reaches minimum size keeps the grid open")
+        grid.pinch(withScale: 0.70, velocity: -1.0)
         XCTAssertTrue(list.waitForExistence(timeout: 5))
         list.swipeDown()
         XCTAssertTrue(app.staticTexts["测试文字记录"].exists)
+    }
+
+    func testWeightDefaultsToPreviousSavedReading() {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
+        app.launch()
+
+        let weight = app.buttons["quick.weight"]
+        XCTAssertTrue(weight.waitForExistence(timeout: 10))
+        weight.tap()
+        let ruler = app.descendants(matching: .any)["editor.weightRuler"].firstMatch
+        XCTAssertTrue(ruler.waitForExistence(timeout: 5))
+        XCTAssertEqual(ruler.value as? String, "未填写")
+        ruler.swipeLeft()
+        let savedReading = ruler.value as? String
+        XCTAssertNotEqual(savedReading, "未填写")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(ruler.waitForNonExistence(timeout: 5))
+
+        weight.tap()
+        XCTAssertTrue(ruler.waitForExistence(timeout: 5))
+        XCTAssertEqual(ruler.value as? String, savedReading)
+        XCTAssertTrue(app.buttons["保存"].isEnabled)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "沿用上次")).firstMatch.exists)
     }
 
     func testUnavailableCameraOffersManualRecording() throws {

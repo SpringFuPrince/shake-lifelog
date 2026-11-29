@@ -331,10 +331,17 @@ struct RecordImage: View {
 }
 
 extension LifeRecord {
-    var displayTitle: String {
+    private var enteredTitle: String? {
         [payload.title, payload.activity, payload.content, payload.note]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first(where: { !$0.isEmpty }) ?? summary
+            .first(where: { !$0.isEmpty })
+    }
+
+    var displayTitle: String { enteredTitle ?? summary }
+
+    var phoneListTitle: String {
+        guard category == .food else { return displayTitle }
+        return enteredTitle ?? payload.meal?.title ?? "饮食记录"
     }
 }
 
@@ -352,7 +359,12 @@ struct ReliefRecordRow: View {
                 .padding(2)
                 .relief(.rect(cornerRadius: 11), inset: true, depth: 2)
             VStack(alignment: .leading, spacing: 5) {
-                Text(record.displayTitle)
+                #if os(iOS)
+                let title = record.phoneListTitle
+                #else
+                let title = record.displayTitle
+                #endif
+                Text(title)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Label(showsTimestamp ? printed(record.capturedAt, "MM/dd HH:mm", zone: record.captureTimeZone)

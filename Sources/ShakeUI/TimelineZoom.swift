@@ -6,6 +6,34 @@ enum TimelineZoomEvent {
     case ended
 }
 
+struct TimelinePhonePinch {
+    private let gallery: ClosedRange<Double>
+    private let beganAtSmallestSize: Bool
+    private var inwardTravel = 0.0
+    private var exitedGallery = false
+
+    init(startingZoom: Double, gallery: ClosedRange<Double>) {
+        self.gallery = gallery
+        beganAtSmallestSize = startingZoom >= gallery.upperBound
+    }
+
+    mutating func target(from current: Double, delta: Double) -> Double {
+        guard delta.isFinite else { return current }
+        if exitedGallery { return 0 }
+        if current < gallery.lowerBound {
+            return min(gallery.upperBound, max(0, current + delta))
+        }
+        if beganAtSmallestSize {
+            inwardTravel += delta
+            if inwardTravel >= 0.22 {
+                exitedGallery = true
+                return 0
+            }
+        }
+        return min(gallery.upperBound, max(gallery.lowerBound, current + delta))
+    }
+}
+
 /// Interpolates the actual photo frames, so both tile size and position follow
 /// the gesture between adjacent column counts. Each instance lays out a lazy chunk.
 struct TimelinePhotoLayout: Layout {
