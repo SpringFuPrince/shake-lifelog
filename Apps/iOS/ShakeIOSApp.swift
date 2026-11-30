@@ -131,13 +131,9 @@ private struct MobileTabs: View {
                 case .camera:
                     CameraView(store: store) { page = .home; manual(nil) }
                 case .settings:
-                    SettingsView(cloud: cloud, store: store, localSync: AnyView(
-                        NavigationLink {
-                            LANSyncView(store: store, sync: lan)
-                                .toolbar(.visible, for: .navigationBar)
-                        } label: {
-                            Label("局域网同步", systemImage: "wifi")
-                        }
+                    SettingsView(cloud: cloud, store: store, localSyncDestination: AnyView(
+                        LANSyncView(store: store, sync: lan)
+                            .toolbar(.visible, for: .navigationBar)
                     ))
                 }
             }

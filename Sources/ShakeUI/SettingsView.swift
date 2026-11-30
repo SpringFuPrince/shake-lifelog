@@ -5,7 +5,7 @@ import ShakeCore
 public struct SettingsView: View {
     @ObservedObject var cloud: CloudSettings
     @ObservedObject var store: ShakeStore
-    private let localSync: AnyView?
+    private let localSyncDestination: AnyView?
     private enum Destination: Hashable { case cloudSync }
     @State private var path: [Destination]
     @State private var pendingAccount: CloudIdentity?
@@ -33,11 +33,11 @@ public struct SettingsView: View {
         }
     }
 
-    public init(cloud: CloudSettings, store: ShakeStore, localSync: AnyView? = nil,
+    public init(cloud: CloudSettings, store: ShakeStore, localSyncDestination: AnyView? = nil,
                 showsCloudSyncInitially: Bool = false) {
         self.cloud = cloud
         self.store = store
-        self.localSync = localSync
+        self.localSyncDestination = localSyncDestination
         _path = State(initialValue: showsCloudSyncInitially ? [.cloudSync] : [])
     }
 
@@ -62,11 +62,13 @@ public struct SettingsView: View {
                         }
                         .buttonStyle(KeyPress())
                         .accessibilityIdentifier("settings.sync.icloud")
-                        if let localSync {
+                        if let localSyncDestination {
                             GroovedRule()
-                            localSync.frame(maxWidth: .infinity, minHeight: 49, alignment: .leading)
-                                .buttonStyle(KeyPress())
-                                .accessibilityIdentifier("settings.sync.lan")
+                            NavigationLink { localSyncDestination } label: {
+                                settingsRow("局域网同步", symbol: "wifi")
+                            }
+                            .buttonStyle(KeyPress())
+                            .accessibilityIdentifier("settings.sync.lan")
                         }
                     }
                     .padding(.horizontal, 15)

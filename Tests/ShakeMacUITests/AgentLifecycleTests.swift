@@ -159,8 +159,16 @@ final class AgentLifecycleTests: XCTestCase {
         let settings = app.descendants(matching: .any)["workspace.page.settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.click()
-        XCTAssertTrue(app.descendants(matching: .any)["settings.sync.icloud"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["settings.sync.lan"].firstMatch.exists)
+        let cloudSync = window.descendants(matching: .any)["settings.sync.icloud"].firstMatch
+        let lanSync = window.descendants(matching: .any)["settings.sync.lan"].firstMatch
+        XCTAssertTrue(cloudSync.waitForExistence(timeout: 5))
+        XCTAssertTrue(lanSync.exists)
+        XCTAssertEqual(cloudSync.frame.minX, lanSync.frame.minX, accuracy: 1)
+        XCTAssertEqual(cloudSync.frame.height, lanSync.frame.height, accuracy: 1)
+        let syncScreenshot = XCTAttachment(screenshot: window.screenshot())
+        syncScreenshot.name = "MacSyncSettings"
+        syncScreenshot.lifetime = .keepAlways
+        add(syncScreenshot)
         window.buttons["最近删除"].click()
         XCTAssertTrue(window.staticTexts["最近删除为空"].waitForExistence(timeout: 5))
         let reliefMacRecentlyDeleted = XCTAttachment(screenshot: window.sheets.firstMatch.screenshot())
@@ -169,6 +177,8 @@ final class AgentLifecycleTests: XCTestCase {
         add(reliefMacRecentlyDeleted)
         window.buttons["完成"].click()
         XCTAssertTrue(window.staticTexts["最近删除为空"].waitForNonExistence(timeout: 5))
+        lanSync.click()
+        XCTAssertTrue(window.buttons["开启接收"].waitForExistence(timeout: 5))
     }
 
     func testFilteredGalleryDetailArrowNavigation() {

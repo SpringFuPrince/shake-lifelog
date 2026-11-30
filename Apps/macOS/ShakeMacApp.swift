@@ -146,10 +146,8 @@ private struct MacWorkspace: View {
         case .agent:
             NavigationStack { AgentView(store: store, server: server) }
         case .settings, .cloudSync:
-            SettingsView(cloud: cloud, store: store, localSync: AnyView(
-                NavigationLink { LANReceiverView(store: store, receiver: receiver) } label: {
-                    Label("局域网同步", systemImage: "wifi")
-                }
+            SettingsView(cloud: cloud, store: store, localSyncDestination: AnyView(
+                LANReceiverView(store: store, receiver: receiver)
             ), showsCloudSyncInitially: page == .cloudSync)
             .id(page)
         }
