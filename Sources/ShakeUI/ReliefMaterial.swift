@@ -227,6 +227,7 @@ struct RoundKey: View {
     let symbol: String
     let title: String
     var diameter: CGFloat = 44
+    var symbolSize: CGFloat? = nil
     var inset = false
     var selected = false
     let action: () -> Void
@@ -234,7 +235,7 @@ struct RoundKey: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: diameter >= 54 ? 23 : 16, weight: .medium))
+                .font(.system(size: symbolSize ?? (diameter >= 54 ? 23 : 16), weight: .medium))
                 .foregroundStyle(Alloy.ink)
                 .frame(width: diameter, height: diameter)
                 .relief(Circle(), inset: inset || selected, depth: 3)

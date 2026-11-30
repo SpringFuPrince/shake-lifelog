@@ -307,7 +307,7 @@ public struct ReliefDashboard: View {
             HStack {
                 panelTitle("本周")
                 Spacer()
-                RoundKey(symbol: "arrow.up.right", title: "查看本周时间线", diameter: 30, inset: true) {
+                RoundKey(symbol: "arrow.up.right", title: "查看本周时间线", diameter: 30, symbolSize: 14, inset: true) {
                     if let entry = entries.first { day(entry.captureDay) }
                     else { archive() }
                 }
@@ -364,7 +364,7 @@ public struct ReliefDashboard: View {
                 Label("近 7 天运动", systemImage: ShakeCore.Category.sport.systemImage)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                RoundKey(symbol: "arrow.up.right", title: "查看运动档案", diameter: 27) { filter(.sport) }
+                RoundKey(symbol: "arrow.up.right", title: "查看运动档案", diameter: 27, symbolSize: 14) { filter(.sport) }
                     .accessibilityIdentifier("relief.desktopMovementArchive")
             }
             HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -417,7 +417,7 @@ public struct ReliefDashboard: View {
                     .accessibilityLabel("恢复最近记录")
                 }
                 RoundKey(symbol: "arrow.up.right",
-                         title: selectedDay == nil ? "查看全部记录" : "打开所选日期的时间线", diameter: 28, inset: true) {
+                         title: selectedDay == nil ? "查看全部记录" : "打开所选日期的时间线", diameter: 28, symbolSize: 14, inset: true) {
                     if let selectedDay { day(reliefDay(selectedDay)) }
                     else { archive() }
                 }
@@ -504,7 +504,7 @@ public struct ReliefDashboard: View {
                     .frame(minWidth: 38, maxWidth: 113)
                     .frame(height: 20)
             }
-            RoundKey(symbol: "arrow.up.right", title: "查看体重档案", diameter: 26, inset: true) { filter(.weight) }
+            RoundKey(symbol: "arrow.up.right", title: "查看体重档案", diameter: 26, symbolSize: 14, inset: true) { filter(.weight) }
         }
         .padding(.horizontal, 12)
         .frame(height: 50)
