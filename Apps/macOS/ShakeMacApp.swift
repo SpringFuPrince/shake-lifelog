@@ -157,15 +157,14 @@ private struct MacWorkspace: View {
 
     private var sidebar: some View {
         VStack(spacing: 6) {
-            Image(systemName: "rectangle.split.2x1")
-                .font(.system(size: 18, weight: .semibold))
-                .frame(width: 40, height: 40)
-                .relief(.rect(cornerRadius: 12), inset: true, depth: 3)
-                .padding(.bottom, 10)
+            Color.clear
+                .frame(width: 28, height: 27)
+                .relief(ShakeSidebarMark(), inset: true, depth: 2.5)
+                .frame(width: 48, height: 48)
+                .padding(.bottom, 8)
                 .accessibilityHidden(true)
             sidebarItem(.overview, title: "首页", symbol: "house", id: "overview")
             sidebarItem(.timeline, title: "档案", symbol: "rectangle.stack", id: "timeline")
-            sidebarItem(.sync, title: "同步", symbol: "arrow.triangle.2.circlepath", id: "sync")
             sidebarItem(.agent, title: "Agent", symbol: "terminal", id: "agent")
             Spacer(minLength: 12)
             sidebarItem(.settings, title: "设置", symbol: "gearshape", id: "settings")
@@ -183,12 +182,10 @@ private struct MacWorkspace: View {
         return Button {
             if item == .timeline { archive() } else { page = item }
         } label: {
-            VStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 17, weight: .medium)).accessibilityHidden(true)
-                Text(title).font(.caption.weight(selected ? .semibold : .regular))
-            }
-            .foregroundStyle(selected ? Alloy.ink : Alloy.muted)
-            .frame(maxWidth: .infinity, minHeight: 53)
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(selected ? Alloy.ink : Alloy.muted)
+                .frame(maxWidth: .infinity, minHeight: 48)
             .background {
                 if selected { Color.clear.relief(.rect(cornerRadius: 14), inset: true, depth: 3.8) }
             }
@@ -196,6 +193,7 @@ private struct MacWorkspace: View {
         }
         .buttonStyle(KeyPress())
         .help(title)
+        .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("workspace.page." + id)
     }
@@ -248,6 +246,37 @@ private struct MacWorkspace: View {
         store.filter = category
         archiveID = UUID()
         page = .timeline
+    }
+}
+
+// The two opposing shapes follow the mark in the app icon.
+private struct ShakeSidebarMark: InsettableShape {
+    var insetAmount: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let bounds = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        var path = Path()
+        for rotated in [false, true] {
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: bounds.minX + (rotated ? 1 - x : x) * bounds.width,
+                        y: bounds.minY + (rotated ? 1 - y : y) * bounds.height)
+            }
+
+            path.move(to: point(0, 0.72))
+            path.addLine(to: point(0, 0.30))
+            path.addQuadCurve(to: point(0.30, 0), control: point(0, 0))
+            path.addLine(to: point(0.94, 0))
+            path.addLine(to: point(0.69, 0.26))
+            path.addLine(to: point(0.39, 0.26))
+            path.addQuadCurve(to: point(0.26, 0.41), control: point(0.26, 0.26))
+            path.addLine(to: point(0.26, 0.72))
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    func inset(by amount: CGFloat) -> Self {
+        Self(insetAmount: insetAmount + amount)
     }
 }
 

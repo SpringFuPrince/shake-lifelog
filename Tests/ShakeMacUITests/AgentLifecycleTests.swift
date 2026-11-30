@@ -19,6 +19,8 @@ final class AgentLifecycleTests: XCTestCase {
         XCTAssertFalse(window.staticTexts["记录足迹"].exists)
         XCTAssertFalse(window.staticTexts["资料概览"].exists)
         XCTAssertFalse(window.buttons["拍摄"].exists)
+        XCTAssertFalse(window.buttons["workspace.page.sync"].exists)
+        XCTAssertFalse(window.staticTexts["设置"].exists)
         let search = window.buttons["relief.desktopSearch"]
         XCTAssertTrue(search.exists)
         XCTAssertGreaterThan(search.frame.width, 180)
@@ -118,6 +120,11 @@ final class AgentLifecycleTests: XCTestCase {
         let list = window.descendants(matching: .any)["timeline.recordList"].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 15))
         XCTAssertFalse(window.descendants(matching: .any)["timeline.density"].firstMatch.exists)
+        XCTAssertFalse(window.radioButtons["列表"].exists)
+        XCTAssertFalse(window.radioButtons["日历"].exists)
+        XCTAssertFalse(window.buttons["日期"].exists)
+        XCTAssertFalse(window.buttons["record.filter.daily"].exists)
+        XCTAssertTrue(window.buttons["archive.calendarButton"].exists)
         // Bring the test window forward before synthesizing a pointer-based wheel event.
         window.buttons["record.filter.all"].click()
         XCUIElement.perform(withKeyModifiers: .command) { list.scroll(byDeltaX: 0, deltaY: -8) }
@@ -132,14 +139,36 @@ final class AgentLifecycleTests: XCTestCase {
         screenshot.name = "拾刻 Mac 照片时间线"
         screenshot.lifetime = .keepAlways
         add(screenshot)
-        XCUIElement.perform(withKeyModifiers: .command) { grid.scroll(byDeltaX: 0, deltaY: 8) }
-        XCTAssertTrue(app.descendants(matching: .any)["timeline.recordList"].firstMatch.waitForExistence(timeout: 5))
+        XCUIElement.perform(withKeyModifiers: .command) { grid.scroll(byDeltaX: 0, deltaY: -500) }
+        XCTAssertTrue(grid.exists)
+        XCTAssertFalse(list.exists)
+        XCUIElement.perform(withKeyModifiers: .command) { grid.scroll(byDeltaX: 0, deltaY: -30) }
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+
+        window.buttons["archive.addButton"].click()
+        XCTAssertTrue(window.staticTexts["记录卡片"].waitForExistence(timeout: 5))
+        let reliefMacRecordEditor = XCTAttachment(screenshot: window.sheets.firstMatch.screenshot())
+        reliefMacRecordEditor.name = "ReliefMacRecordEditor"
+        reliefMacRecordEditor.lifetime = .keepAlways
+        add(reliefMacRecordEditor)
+        let save = window.buttons["保存"]
+        XCTAssertTrue(save.exists && !save.isEnabled)
+        window.buttons["取消"].click()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
 
         let settings = app.descendants(matching: .any)["workspace.page.settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.click()
         XCTAssertTrue(app.descendants(matching: .any)["settings.sync.icloud"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["settings.sync.lan"].firstMatch.exists)
+        window.buttons["最近删除"].click()
+        XCTAssertTrue(window.staticTexts["最近删除为空"].waitForExistence(timeout: 5))
+        let reliefMacRecentlyDeleted = XCTAttachment(screenshot: window.sheets.firstMatch.screenshot())
+        reliefMacRecentlyDeleted.name = "ReliefMacRecentlyDeleted"
+        reliefMacRecentlyDeleted.lifetime = .keepAlways
+        add(reliefMacRecentlyDeleted)
+        window.buttons["完成"].click()
+        XCTAssertTrue(window.staticTexts["最近删除为空"].waitForNonExistence(timeout: 5))
     }
 
     func testFilteredGalleryDetailArrowNavigation() {
@@ -159,7 +188,9 @@ final class AgentLifecycleTests: XCTestCase {
         let textRecord = window.descendants(matching: .any)["timeline.record.timeline-fixture-text"].firstMatch
         XCTAssertFalse(textRecord.exists)
 
-        window.radioButtons["照片"].click()
+        search.typeKey(.return, modifierFlags: [])
+        let list = window.descendants(matching: .any)["timeline.recordList"].firstMatch
+        XCUIElement.perform(withKeyModifiers: .command) { list.scroll(byDeltaX: 0, deltaY: -8) }
         let photo = window.descendants(matching: .any)["timeline.photo.timeline-fixture-photo-0"].firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 5))
         photo.click()

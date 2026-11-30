@@ -128,18 +128,6 @@ public struct ReliefDashboard: View {
                         )
                     }
             }
-            #if os(macOS)
-            .overlay(alignment: .topTrailing) {
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(.black.opacity(0.32), in: Circle())
-                    .padding(14)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
-            }
-            #endif
             .overlay {
                 cover.strokeBorder(
                     LinearGradient(colors: [.black.opacity(0.8), .clear, Alloy.rim.opacity(0.36)],
@@ -319,7 +307,7 @@ public struct ReliefDashboard: View {
             HStack {
                 panelTitle("本周")
                 Spacer()
-                RoundKey(symbol: "arrow.up.right", title: "查看本周时间线", diameter: 30) {
+                RoundKey(symbol: "arrow.up.right", title: "查看本周时间线", diameter: 30, inset: true) {
                     if let entry = entries.first { day(entry.captureDay) }
                     else { archive() }
                 }
@@ -429,7 +417,7 @@ public struct ReliefDashboard: View {
                     .accessibilityLabel("恢复最近记录")
                 }
                 RoundKey(symbol: "arrow.up.right",
-                         title: selectedDay == nil ? "查看全部记录" : "打开所选日期的时间线", diameter: 28) {
+                         title: selectedDay == nil ? "查看全部记录" : "打开所选日期的时间线", diameter: 28, inset: true) {
                     if let selectedDay { day(reliefDay(selectedDay)) }
                     else { archive() }
                 }
@@ -476,7 +464,7 @@ public struct ReliefDashboard: View {
         let counts = Dictionary(grouping: store.records, by: \.category).mapValues(\.count)
 
         return HStack(spacing: 0) {
-            ForEach(ShakeCore.Category.allCases + (counts[.daily, default: 0] > 0 ? [.daily] : [])) { topic in
+            ForEach(ShakeCore.Category.allCases) { topic in
                 let count = counts[topic, default: 0]
                 Button { filter(topic) } label: {
                     HStack(spacing: 7) {
@@ -516,7 +504,7 @@ public struct ReliefDashboard: View {
                     .frame(minWidth: 38, maxWidth: 113)
                     .frame(height: 20)
             }
-            RoundKey(symbol: "arrow.up.right", title: "查看体重档案", diameter: 26) { filter(.weight) }
+            RoundKey(symbol: "arrow.up.right", title: "查看体重档案", diameter: 26, inset: true) { filter(.weight) }
         }
         .padding(.horizontal, 12)
         .frame(height: 50)

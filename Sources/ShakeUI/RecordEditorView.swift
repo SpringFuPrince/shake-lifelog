@@ -49,113 +49,131 @@ public struct RecordEditorView: View {
         self.onSave = onSave
     }
 
+    private var sheetTitle: String { draft.source == .camera ? "确认记录" : "记录卡片" }
+    private var saveTitle: String { isSaving ? "保存中" : "保存" }
+    private var saveDisabled: Bool { !draft.canSave || !validNumbers || isSaving || loadingPhoto }
+
     public var body: some View {
+        #if os(macOS)
+        ReliefSheet(title: sheetTitle) {
+            editorContent.scrollIndicators(.never)
+        } actions: {
+            ActionKey(title: "取消", symbol: "xmark") { dismiss() }
+                .frame(width: 90)
+                .keyboardShortcut(.cancelAction)
+            ActionKey(title: saveTitle, symbol: "checkmark", strong: true) { save() }
+                .frame(width: 100)
+                .keyboardShortcut(.defaultAction)
+                .disabled(saveDisabled)
+        }
+        #else
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    if let photo {
-                        RecordPhoto(data: photo)
-                            .frame(maxWidth: .infinity, minHeight: 178, maxHeight: 178)
-                            .clipped()
-                            .clipShape(.rect(cornerRadius: 20))
-                            .padding(4)
-                            .relief(.rect(cornerRadius: 24), inset: true, depth: 5)
+            editorContent
+                .navigationTitle(sheetTitle)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(saveTitle) { save() }.disabled(saveDisabled).fontWeight(.semibold)
                     }
+                }
+        }
+        #endif
+    }
 
-                    if draft.needsCategory, let classificationMessage {
-                        Text(classificationMessage).font(.subheadline).foregroundStyle(Alloy.muted)
+    private var editorContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if let photo {
+                    RecordPhoto(data: photo)
+                        .frame(maxWidth: .infinity, minHeight: 178, maxHeight: 178)
+                        .clipped()
+                        .clipShape(.rect(cornerRadius: 20))
+                        .padding(4)
+                        .relief(.rect(cornerRadius: 24), inset: true, depth: 5)
+                }
+
+                if draft.needsCategory, let classificationMessage {
+                    Text(classificationMessage).font(.subheadline).foregroundStyle(Alloy.muted)
+                }
+                if draft.needsCategory, !alternatives.isEmpty {
+                    Text("建议类别 " + suggestedCategories.joined(separator: "、"))
+                        .font(.caption).foregroundStyle(Alloy.muted)
+                }
+                CategoryBank(selection: draft.needsCategory ? nil : draft.category, editing: true) { category in
+                    RecordFeedback.play(.choice)
+                    focus = nil
+                    let changed = draft.category != category
+                    draft.select(category, lastWeight: lastWeight)
+                    if changed {
+                        #if os(iOS)
+                        Self.prefillWeight(in: &draft, lastWeight: lastWeight)
+                        weightInput = draft.payload.weight.map { String($0) } ?? ""
+                        #else
+                        weightInput = ""
+                        #endif
+                        durationInput = ""
                     }
-                    if draft.needsCategory, !alternatives.isEmpty {
-                        Text("建议类别 " + suggestedCategories.joined(separator: "、"))
-                            .font(.caption).foregroundStyle(Alloy.muted)
-                    }
-                    CategoryBank(selection: draft.needsCategory ? nil : draft.category, editing: true) { category in
-                        RecordFeedback.play(.choice)
+                }
+
+                fields.modifier(ShakeCard())
+                HStack(spacing: 12) {
+                    Button {
+                        RecordFeedback.play(.calendar)
                         focus = nil
-                        let changed = draft.category != category
-                        draft.select(category, lastWeight: lastWeight)
-                        if changed {
-                            #if os(iOS)
-                            Self.prefillWeight(in: &draft, lastWeight: lastWeight)
-                            weightInput = draft.payload.weight.map { String($0) } ?? ""
-                            #else
-                            weightInput = ""
-                            #endif
-                            durationInput = ""
-                        }
+                        adjustsTime = true
+                    } label: {
+                        metadata("发生时间", icon: "clock", detail: draft.capturedAt.formatted(ShakeTheme.dateTime(in: draft.timeZone)))
                     }
-
-                    fields.modifier(ShakeCard())
-                    HStack(spacing: 12) {
-                        Button {
-                            RecordFeedback.play(.calendar)
-                            focus = nil
-                            adjustsTime = true
-                        } label: {
-                            metadata("发生时间", icon: "clock", detail: draft.capturedAt.formatted(ShakeTheme.dateTime(in: draft.timeZone)))
+                    .buttonStyle(KeyPress())
+                    .accessibilityIdentifier("editor.time.open")
+                    if allowsPhotoSelection {
+                        PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
+                            metadata(photo == nil ? "添加照片" : "更换照片", icon: "photo", detail: nil)
                         }
                         .buttonStyle(KeyPress())
-                        .accessibilityIdentifier("editor.time.open")
-                        if allowsPhotoSelection {
-                            PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
-                                metadata(photo == nil ? "添加照片" : "更换照片", icon: "photo", detail: nil)
-                            }
-                            .buttonStyle(KeyPress())
-                            .simultaneousGesture(TapGesture().onEnded { RecordFeedback.play(.photo); focus = nil })
-                        }
+                        .simultaneousGesture(TapGesture().onEnded { RecordFeedback.play(.photo); focus = nil })
                     }
-                    if photo != nil && allowsPhotoSelection {
-                        Button("移除照片", role: .destructive) {
-                            RecordFeedback.play(.tap)
-                            photo = nil; photoTime = nil; selection = nil; draft.hasPhoto = false
-                        }
-                        .font(.subheadline)
-                    }
-                    if let photoTime {
-                        Button("使用照片拍摄时间 " + photoTime.date.formatted(ShakeTheme.dateTime(in: photoTime.timeZone))) {
-                            RecordFeedback.play(.calendar)
-                            draft.setEventTime(photoTime.date, timeZone: photoTime.timeZone)
-                        }
-                        .font(.subheadline)
-                    }
-                    if let saveError { Text(saveError).foregroundStyle(.red).font(.footnote) }
-                }.padding(20)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .dismissEditingOnOutsideTap(active: focus != nil) { focus = nil }
-            .background(Alloy.canvas.ignoresSafeArea())
-            .sheet(isPresented: $adjustsTime) {
-                OccurrenceEditor(date: draft.capturedAt, zone: draft.timeZone, close: { adjustsTime = false }) { date in
-                    draft.setEventTime(date)
-                    adjustsTime = false
                 }
-            }
-            .navigationTitle(draft.source == .camera ? "确认记录" : "记录卡片")
-            .task(id: selection) {
-                guard let selection else { loadingPhoto = false; return }
-                loadingPhoto = true
-                do {
-                    guard let data = try await selection.loadTransferable(type: Data.self) else { throw ShakeError.missingMedia }
-                    try Task.checkCancellation()
-                    let timestamp = MediaStore.captureTime(from: data)
-                    photoTime = timestamp
-                    photo = data
-                    draft.hasPhoto = true
-                } catch is CancellationError {
-                } catch { if !Task.isCancelled { saveError = error.localizedDescription } }
-                if !Task.isCancelled { loadingPhoto = false }
-            }
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "保存中" : "保存") { save() }
-                        .disabled(!draft.canSave || !validNumbers || isSaving || loadingPhoto)
-                        .fontWeight(.semibold)
+                if photo != nil && allowsPhotoSelection {
+                    Button("移除照片", role: .destructive) {
+                        RecordFeedback.play(.tap)
+                        photo = nil; photoTime = nil; selection = nil; draft.hasPhoto = false
+                    }
+                    .font(.subheadline)
                 }
+                if let photoTime {
+                    Button("使用照片拍摄时间 " + photoTime.date.formatted(ShakeTheme.dateTime(in: photoTime.timeZone))) {
+                        RecordFeedback.play(.calendar)
+                        draft.setEventTime(photoTime.date, timeZone: photoTime.timeZone)
+                    }
+                    .font(.subheadline)
+                }
+                if let saveError { Text(saveError).foregroundStyle(.red).font(.footnote) }
+            }.padding(20)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .dismissEditingOnOutsideTap(active: focus != nil) { focus = nil }
+        .background(Alloy.canvas.ignoresSafeArea())
+        .sheet(isPresented: $adjustsTime) {
+            OccurrenceEditor(date: draft.capturedAt, zone: draft.timeZone, close: { adjustsTime = false }) { date in
+                draft.setEventTime(date)
+                adjustsTime = false
             }
+        }
+        .task(id: selection) {
+            guard let selection else { loadingPhoto = false; return }
+            loadingPhoto = true
+            do {
+                guard let data = try await selection.loadTransferable(type: Data.self) else { throw ShakeError.missingMedia }
+                try Task.checkCancellation()
+                let timestamp = MediaStore.captureTime(from: data)
+                photoTime = timestamp
+                photo = data
+                draft.hasPhoto = true
+            } catch is CancellationError {
+            } catch { if !Task.isCancelled { saveError = error.localizedDescription } }
+            if !Task.isCancelled { loadingPhoto = false }
         }
     }
 

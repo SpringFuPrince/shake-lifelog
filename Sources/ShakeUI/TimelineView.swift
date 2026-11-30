@@ -18,8 +18,10 @@ public struct TimelineView: View {
     @State private var initialized = false
     @State private var showManual = false
     @State private var showDeleted = false
+    #if os(iOS)
     @State private var showCalendar = false
     @State private var calendarMonth = Date.now
+    #endif
     @State private var keyword = ""
     @State private var dateRange: ClosedRange<Date>?
     @State private var choosingDates = false
@@ -28,8 +30,19 @@ public struct TimelineView: View {
     @State private var positions: [BrowseMode: String] = [:]
     @State private var restoreID: String?
     @State private var lastGalleryZoom = galleryThreshold
-    private enum BrowseMode: Hashable { case list, photos, calendar }
-    private var mode: BrowseMode { showCalendar ? .calendar : inGallery ? .photos : .list }
+    private enum BrowseMode: Hashable {
+        case list, photos
+        #if os(iOS)
+        case calendar
+        #endif
+    }
+
+    private var mode: BrowseMode {
+        #if os(iOS)
+        if showCalendar { return .calendar }
+        #endif
+        return inGallery ? .photos : .list
+    }
     private var search: RecordSearch {
         let day = Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)
         return RecordSearch(keyword: keyword, category: store.filter,
@@ -43,8 +56,8 @@ public struct TimelineView: View {
     @State private var frameCache = FrameCache()
     #if os(iOS)
     @State private var zoomEnabled = false
-    @State private var phonePinch: TimelinePhonePinch?
     #endif
+    @State private var pinch: TimelinePinch?
     @State private var zoomSession: ZoomSession?
     @State private var finishTask: Task<Void, Never>?
 
@@ -129,11 +142,12 @@ public struct TimelineView: View {
             VStack(spacing: 0) {
                 archiveControls
                 #if os(macOS)
-                browseControls
                 filterBar
-                #endif
+                timeline
+                #else
                 if showCalendar { CalendarView(store: store, retryMedia: retryMedia, records: records, month: $calendarMonth) }
                 else { timeline }
+                #endif
             }
             .background(Alloy.canvas.ignoresSafeArea())
             .onChange(of: store.records, initial: true) { _, _ in loadDays() }
@@ -148,8 +162,11 @@ public struct TimelineView: View {
                 }
             }
             .dismissEditingOnOutsideTap(active: searching) { searching = false }
+            #if os(macOS)
+            .navigationTitle("时间线")
+            .scrollIndicators(.never)
+            #else
             .navigationTitle(showCalendar ? "日历" : "时间线")
-            #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
             #endif
             .sheet(isPresented: $showManual) {
@@ -234,7 +251,7 @@ public struct TimelineView: View {
                 Button("月历") { chooseMode(.calendar) }
                 Button("筛选日期范围") { choosingDay = false; choosingDates = true }
                 Button("全部类别") { store.filter = nil; choosingDay = false }
-                ForEach(ShakeCore.Category.allCases + [.daily]) { category in
+                ForEach(ShakeCore.Category.allCases) { category in
                     Button(category.title) { store.filter = category; choosingDay = false }
                 }
             } label: {
@@ -250,10 +267,12 @@ public struct TimelineView: View {
         #endif
     }
 
+    #if os(iOS)
     private func chooseMode(_ mode: BrowseMode) {
         selectMode(mode)
         choosingDay = false
     }
+    #endif
 
     private var selectedDraftDate: Date {
         guard let targetDay, let date = parseDay(targetDay) else { return .now }
@@ -278,54 +297,32 @@ public struct TimelineView: View {
         jumpRequest = UUID()
     }
 
-    private var browseControls: some View {
-        HStack {
-            Picker("浏览方式", selection: Binding(get: { mode }, set: selectMode)) {
-                Text("列表").tag(BrowseMode.list)
-                Text("照片").tag(BrowseMode.photos)
-                Text("日历").tag(BrowseMode.calendar)
-            }.pickerStyle(.segmented)
-            Button {
-                choosingDates = true
-            } label: {
-                Label(dateRange == nil ? "日期" : "已筛日期", systemImage: "calendar")
-            }.fixedSize()
-            .popover(isPresented: $choosingDates) {
-                TimelineDatePicker(current: dateRange) { range in
-                    dateRange = range
-                    if let range { calendarMonth = range.lowerBound }
-                    choosingDates = false
-                }
-                .presentationCompactAdaptation(.popover)
-            }
-        }.padding(.horizontal, 18).padding(.top, 8)
-    }
-
     private func selectMode(_ next: BrowseMode) {
         guard next != mode else { return }
         let visible = frameCache.frames.filter { $0.value.maxY > 0 }.min {
             if $0.value.minY == $1.value.minY { return $0.value.minX < $1.value.minX }
             return $0.value.minY < $1.value.minY
         }?.key
-        if mode != .calendar, let visible { positions[mode] = visible }
+        if let visible { positions[mode] = visible }
         if mode == .photos { lastGalleryZoom = zoom }
         finishTask?.cancel()
         zoomSession?.cancel()
         zoomSession = nil
-        if next != .calendar {
-            let candidates = next == .photos ? photos : records
-            restoreID = [positions[next], visible].compactMap { $0 }.first { id in candidates.contains { $0.id == id } }
-            zoom = next == .photos ? max(Self.galleryThreshold, lastGalleryZoom) : 0
-            savedZoom = zoom
-        }
+        #if os(iOS)
         showCalendar = next == .calendar
+        guard !showCalendar else { return }
+        #endif
+        let candidates = next == .photos ? photos : records
+        restoreID = [positions[next], visible].compactMap { $0 }.first { id in candidates.contains { $0.id == id } }
+        zoom = next == .photos ? max(Self.galleryThreshold, lastGalleryZoom) : 0
+        savedZoom = zoom
     }
 
     private var filterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 9) {
                 filterButton(nil, title: "全部", icon: "square.grid.2x2")
-                ForEach(ShakeCore.Category.allCases + [.daily]) { filterButton($0, title: $0.title, icon: $0.systemImage) }
+                ForEach(ShakeCore.Category.allCases) { filterButton($0, title: $0.title, icon: $0.systemImage) }
             }.padding(.horizontal, 18).padding(.vertical, 10)
         }
     }
@@ -335,10 +332,11 @@ public struct TimelineView: View {
             Label(title, systemImage: icon)
                 .font(.subheadline.weight(selected ? .semibold : .regular))
                 .padding(.horizontal, 13).frame(minHeight: 44)
-                .foregroundStyle(selected ? ShakeTheme.onAccent : Color.primary)
-                .background(selected ? ShakeTheme.accent : ShakeTheme.card, in: Capsule())
+                .foregroundStyle(selected ? Alloy.ink : Alloy.muted)
+                .relief(Capsule(), inset: selected, depth: selected ? 3.5 : 2.5)
+                .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KeyPress())
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("record.filter." + (category?.rawValue ?? "all"))
     }
@@ -350,7 +348,7 @@ public struct TimelineView: View {
                 } else if inGallery {
                     if galleryRows.isEmpty {
                         ContentUnavailableView("没有照片记录", systemImage: "photo.on.rectangle",
-                                               description: Text("切换到列表可查看文字记录。"))
+                                               description: Text("继续缩小可返回列表。"))
                     } else {
                         photoGrid
                     }
@@ -395,8 +393,8 @@ public struct TimelineView: View {
             .onDisappear {
                 #if os(iOS)
                 zoomEnabled = false
-                phonePinch = nil
                 #endif
+                pinch = nil
                 finishTask?.cancel()
                 zoomSession?.cancel()
                 zoomSession = nil
@@ -443,9 +441,7 @@ public struct TimelineView: View {
         case let .began(point, scrollBy):
             finishTask?.cancel()
             zoomSession?.cancel()
-            #if os(iOS)
-            phonePinch = makePhonePinch()
-            #endif
+            pinch = TimelinePinch(startingZoom: zoom, gallery: Self.galleryThreshold...Self.maximumZoom)
             let photoIDs = Set(photos.map(\.id))
             let closest = frameCache.frames.filter { photoIDs.contains($0.key) }.min { first, second in
                 distance(first.value, from: point) < distance(second.value, from: point)
@@ -455,9 +451,7 @@ public struct TimelineView: View {
         case .delta(let delta):
             scaleBy(delta, proxy: proxy)
         case .ended:
-            #if os(iOS)
-            phonePinch = nil
-            #endif
+            pinch = nil
             settleZoom()
         }
     }
@@ -468,20 +462,10 @@ public struct TimelineView: View {
         return dx * dx + dy * dy
     }
 
-    #if os(iOS)
-    private func makePhonePinch() -> TimelinePhonePinch {
-        TimelinePhonePinch(startingZoom: zoom, gallery: Self.galleryThreshold...Self.maximumZoom)
-    }
-    #endif
-
     private func scaleBy(_ delta: Double, proxy: ScrollViewProxy) {
-        #if os(iOS)
-        var pinch = phonePinch ?? makePhonePinch()
+        guard var pinch else { return }
         let next = pinch.target(from: zoom, delta: delta)
-        if phonePinch != nil { phonePinch = pinch }
-        #else
-        let next = min(Self.maximumZoom, max(0, zoom + delta))
-        #endif
+        self.pinch = pinch
         guard next != zoom else { return }
         let switchesView = inGallery != (next >= Self.galleryThreshold)
         withAnimation(switchesView && !reduceMotion ? .easeOut(duration: 0.18) : nil) { zoom = next }
@@ -648,6 +632,7 @@ public struct TimelineView: View {
     }
 }
 
+#if os(iOS)
 private struct TimelineDatePicker: View {
     @State private var start: Date
     @State private var end: Date
@@ -673,6 +658,7 @@ private struct TimelineDatePicker: View {
         }.padding().frame(minWidth: 240)
     }
 }
+#endif
 
 private struct TimelineThumbnail: View {
     let url: URL?
@@ -924,6 +910,63 @@ public struct RecentlyDeletedView: View {
     @Environment(\.dismiss) private var dismiss
     public init(store: ShakeStore) { self.store = store }
     public var body: some View {
+        sheetContent.onAppear { store.purgeExpired() }
+    }
+
+    private var sheetContent: some View {
+        #if os(macOS)
+        ReliefSheet(title: "最近删除") {
+            if store.deletedRecords.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 23, weight: .medium))
+                        .frame(width: 56, height: 56)
+                        .relief(Circle(), inset: true, depth: 3)
+                        .accessibilityHidden(true)
+                    Text("最近删除为空").font(.headline)
+                    Text("删除的记录会在这里保留 30 天")
+                        .font(.subheadline)
+                        .foregroundStyle(Alloy.muted)
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(store.deletedRecords) { record in
+                            if record.id != store.deletedRecords.first?.id { GroovedRule() }
+                            HStack(spacing: 12) {
+                                Image(systemName: record.category.systemImage)
+                                    .frame(width: 26)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(record.displayTitle).font(.subheadline.weight(.medium)).lineLimit(1)
+                                    if let deletedAt = record.deletedAt {
+                                        Text("删除于 " + deletedAt.formatted(ShakeTheme.dateTime()))
+                                            .font(.caption)
+                                            .foregroundStyle(Alloy.muted)
+                                    }
+                                }
+                                Spacer(minLength: 8)
+                                ChoiceKey(title: "恢复", selected: false) {
+                                    store.report { try store.restore(record) }
+                                }
+                                .frame(width: 62)
+                            }
+                            .frame(minHeight: 57)
+                        }
+                    }
+                    .padding(14)
+                    .relief(.rect(cornerRadius: 19), inset: true, depth: 3)
+                    .padding(16)
+                }
+                .scrollIndicators(.never)
+            }
+        } actions: {
+            ActionKey(title: "完成", symbol: "checkmark") { dismiss() }
+                .frame(width: 96)
+                .keyboardShortcut(.cancelAction)
+        }
+        .frame(width: 430, height: 390)
+        #else
         NavigationStack {
             Group {
                 if store.deletedRecords.isEmpty { ContentUnavailableView("最近删除为空", systemImage: "trash", description: Text("删除的记录会在这里保留 30 天")) }
@@ -948,7 +991,7 @@ public struct RecentlyDeletedView: View {
                 .navigationTitle("最近删除").toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } } }
         }
         .recordSheetSize()
-        .onAppear { store.purgeExpired() }
+        #endif
     }
 }
 

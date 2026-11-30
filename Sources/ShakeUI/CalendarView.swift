@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import ShakeCore
 
@@ -111,3 +112,4 @@ struct CalendarView: View {
         if let next = calendar.date(byAdding: .month, value: offset, to: monthStart) { month = next }
     }
 }
+#endif

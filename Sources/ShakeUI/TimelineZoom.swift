@@ -6,7 +6,7 @@ enum TimelineZoomEvent {
     case ended
 }
 
-struct TimelinePhonePinch {
+struct TimelinePinch {
     private let gallery: ClosedRange<Double>
     private let beganAtSmallestSize: Bool
     private var inwardTravel = 0.0

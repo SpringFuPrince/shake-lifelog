@@ -227,6 +227,7 @@ struct RoundKey: View {
     let symbol: String
     let title: String
     var diameter: CGFloat = 44
+    var inset = false
     var selected = false
     let action: () -> Void
 
@@ -236,7 +237,7 @@ struct RoundKey: View {
                 .font(.system(size: diameter >= 54 ? 23 : 16, weight: .medium))
                 .foregroundStyle(Alloy.ink)
                 .frame(width: diameter, height: diameter)
-                .relief(Circle(), inset: selected, depth: 3)
+                .relief(Circle(), inset: inset || selected, depth: 3)
                 .contentShape(Circle())
         }
         .buttonStyle(KeyPress())
@@ -295,6 +296,37 @@ struct ChoiceKey: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
+
+#if os(macOS)
+struct ReliefSheet<Content: View, Actions: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 15)
+            GroovedRule()
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            GroovedRule()
+            HStack(spacing: 12) {
+                Spacer(minLength: 0)
+                actions()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .foregroundStyle(Alloy.ink)
+        .background(Alloy.canvas.ignoresSafeArea())
+    }
+}
+#endif
 
 struct GroovedRule: View {
     var body: some View {
