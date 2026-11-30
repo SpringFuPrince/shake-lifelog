@@ -193,12 +193,7 @@ public struct ReliefDashboard: View {
     }
 
     private func recentRecords(for date: Date?) -> some View {
-        let ordered = store.records
-        let records = if let date {
-            ordered.filter { $0.captureDay == reliefDay(date) }
-        } else {
-            Array(ordered.prefix(3))
-        }
+        let records = footprintRecords(for: date)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Spacer(minLength: 5)
@@ -246,6 +241,12 @@ public struct ReliefDashboard: View {
 
     #endif
 
+    private func footprintRecords(for date: Date?) -> [LifeRecord] {
+        guard let date else { return Array(store.records.prefix(3)) }
+        let dayKey = reliefDay(date)
+        return store.records.filter { $0.captureDay == dayKey }
+    }
+
     #if os(macOS)
     private func desktopBoard(width: CGFloat, height: CGFloat, selectedDay: Date?) -> some View {
         let now = Date.now
@@ -274,7 +275,6 @@ public struct ReliefDashboard: View {
                             .frame(height: 152)
                             .relief(.rect(cornerRadius: 25), inset: true, depth: 4)
                     }
-                    footprintPanel(selectedDay: selectedDay)
                     breakdownPanel
                 }
                 .frame(width: mainWidth)
@@ -282,78 +282,25 @@ public struct ReliefDashboard: View {
                 VStack(spacing: 14) {
                     weekPanel(now: now)
                     movementPanel(now: now)
-                    trendPanel
-                    connectionsPanel
-                        .padding(.top, 3)
                 }
                 .frame(width: sideWidth)
             }
-            monthArchive(now: now)
+            HStack(alignment: .top, spacing: gutter) {
+                VStack(spacing: 12) {
+                    activity(selectedDay: selectedDay)
+                    HStack(spacing: 14) {
+                        trendPanel
+                        connectionsPanel
+                            .frame(width: min(248, mainWidth * 0.46))
+                    }
+                }
+                .frame(width: mainWidth)
+
+                footprintDetails(selectedDay: selectedDay)
+                    .frame(width: sideWidth)
+            }
         }
         .frame(width: width)
-    }
-
-    private func monthArchive(now: Date) -> some View {
-        let calendar = reliefCalendar
-        let currentMonth = calendar.dateInterval(of: .month, for: now)?.start ?? now
-        let months = (0..<6).reversed().compactMap { calendar.date(byAdding: .month, value: -$0, to: currentMonth) }
-        let monthsByKey = months.map { (date: $0, key: String(reliefDay($0).prefix(7))) }
-        let daysByMonth = Dictionary(grouping: store.records.lazy.map(\.captureDay)) { String($0.prefix(7)) }
-        let maximum = monthsByKey.map { daysByMonth[$0.key]?.count ?? 0 }.max() ?? 0
-
-        return HStack(spacing: 18) {
-            Label("按月回看", systemImage: "calendar")
-                .font(.system(size: 15, weight: .semibold))
-                .fixedSize()
-                .accessibilityAddTraits(.isHeader)
-
-            HStack(spacing: 12) {
-                ForEach(monthsByKey, id: \.key) { month in
-                    let days = daysByMonth[month.key, default: []]
-                    monthKey(month.date, id: month.key, count: days.count, maximum: maximum, latestDay: days.max())
-                }
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-        .relief(.rect(cornerRadius: 22), depth: 4.5)
-    }
-
-    private func monthKey(_ month: Date, id: String, count: Int, maximum: Int, latestDay: String?) -> some View {
-        let title = printed(month, "yyyy年M月")
-        return Button {
-            if let latestDay { day(latestDay) }
-        } label: {
-            VStack(spacing: 9) {
-                HStack(spacing: 4) {
-                    Text(printed(month, "M月"))
-                        .font(.subheadline.weight(.medium))
-                    Spacer(minLength: 0)
-                    Text(count.formatted())
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(Alloy.muted)
-                }
-                Capsule()
-                    .fill(Alloy.line)
-                    .overlay(alignment: .leading) {
-                        if count > 0 {
-                            GeometryReader { geometry in
-                                Capsule()
-                                    .fill(Alloy.accent)
-                                    .frame(width: max(4, geometry.size.width * CGFloat(count) / CGFloat(max(1, maximum))))
-                            }
-                        }
-                    }
-                    .frame(height: 4)
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(KeyPress())
-        .disabled(latestDay == nil)
-        .help(latestDay == nil ? title + "没有记录" : "查看" + title + "的档案")
-        .accessibilityLabel(title + "，\(count) 条记录")
-        .accessibilityIdentifier("relief.desktopMonth." + id)
     }
 
     private func desktopSearch(width: CGFloat) -> some View {
@@ -471,24 +418,60 @@ public struct ReliefDashboard: View {
         .relief(.rect(cornerRadius: 20), inset: true, depth: 3)
     }
 
-    private func footprintPanel(selectedDay: Date?) -> some View {
-        let title = selectedDay == nil ? "查看档案" : "打开所选日期的时间线"
-        return activity(selectedDay: selectedDay, trailingInset: 27).overlay(alignment: .trailing) {
-            Button {
-                if let selectedDay { day(reliefDay(selectedDay)) }
-                else { archive() }
-            } label: {
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 14, weight: .medium))
-                    .frame(width: 32, height: 36)
-                    .contentShape(Rectangle())
+    private func footprintDetails(selectedDay: Date?) -> some View {
+        let records = footprintRecords(for: selectedDay)
+        let title = selectedDay.map { printed($0, "M月d日") + "的记录" } ?? "最近记录"
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                panelTitle(title)
+                Spacer(minLength: 6)
+                if selectedDay != nil {
+                    Button {
+                        footprintDay = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Alloy.muted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KeyPress())
+                    .help("恢复最近记录")
+                    .accessibilityLabel("恢复最近记录")
+                }
+                RoundKey(symbol: "arrow.up.right",
+                         title: selectedDay == nil ? "查看全部记录" : "打开所选日期的时间线", diameter: 28) {
+                    if let selectedDay { day(reliefDay(selectedDay)) }
+                    else { archive() }
+                }
+                .accessibilityIdentifier("relief.desktopFootprintArchive")
             }
-            .buttonStyle(KeyPress())
-            .help(title)
-            .accessibilityLabel(title)
-            .accessibilityIdentifier("relief.desktopFootprintArchive")
-            .padding(.trailing, 5)
+            .padding(.bottom, 7)
+
+            if records.isEmpty {
+                Text("暂无记录")
+                    .font(.subheadline)
+                    .foregroundStyle(Alloy.muted)
+                    .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
+            } else {
+                GroovedRule()
+                LazyVStack(spacing: 0) {
+                    ForEach(records) { record in
+                        if record.id != records.first?.id { GroovedRule() }
+                        Button { open(record) } label: {
+                            ReliefRecordRow(store: store, record: record, showsTimestamp: true)
+                        }
+                        .buttonStyle(KeyPress())
+                        .accessibilityIdentifier("relief.desktopFootprintRecord." + record.id)
+                    }
+                }
+            }
         }
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+        .relief(.rect(cornerRadius: 22), depth: 4.5)
     }
 
     private var breakdownPanel: some View {
@@ -514,6 +497,9 @@ public struct ReliefDashboard: View {
                 .accessibilityIdentifier("relief.desktopBreakdown." + topic.title)
             }
         }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .relief(.rect(cornerRadius: 20), inset: true, depth: 4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("分类记录数")
     }
@@ -575,7 +561,7 @@ public struct ReliefDashboard: View {
     }
     #endif
 
-    private func activity(selectedDay: Date?, trailingInset: CGFloat = 0) -> some View {
+    private func activity(selectedDay: Date?) -> some View {
         let calendar = reliefCalendar
         let today = calendar.startOfDay(for: Date.now)
         let week = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
@@ -598,7 +584,6 @@ public struct ReliefDashboard: View {
             }
         }
         .padding(.horizontal, 13)
-        .padding(.trailing, trailingInset)
         .padding(.vertical, 13)
         .relief(.rect(cornerRadius: 25), inset: true, depth: 4)
         .accessibilityElement(children: .contain)
@@ -634,11 +619,12 @@ public struct ReliefDashboard: View {
         .disabled(count == 0 && selectedDay == nil)
         .accessibilityLabel(printed(date, "M月d日") + "，\(count) 条记录")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier(today ? "dashboard.footprint.today" : "dashboard.footprint.day")
         #if os(macOS)
+        .accessibilityIdentifier("relief.desktopFootprint." + reliefDay(date))
         .help(printed(date, "M月d日") + "，\(count) 条记录")
         .accessibilityHint(count == 0 && selectedDay != nil ? "清除日期选择" : "")
         #else
+        .accessibilityIdentifier(today ? "dashboard.footprint.today" : "dashboard.footprint.day")
         .accessibilityHint(count == 0 && selectedDay != nil ? "恢复最近记录" : "")
         #endif
     }

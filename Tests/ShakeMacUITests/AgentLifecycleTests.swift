@@ -31,18 +31,33 @@ final class AgentLifecycleTests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
 
+        XCTAssertFalse(window.staticTexts["按月回看"].exists)
+        let recent = window.buttons["relief.desktopFootprintRecord.timeline-fixture-photo-0"]
+        let yesterdayRecord = window.buttons["relief.desktopFootprintRecord.timeline-fixture-photo-6"]
+        XCTAssertTrue(recent.exists)
+        XCTAssertFalse(yesterdayRecord.exists)
+
         let calendar = Calendar(identifier: .gregorian)
-        let monthStyle = Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)
-        let today = Date.now
-        let currentMonth = String(today.formatted(monthStyle).prefix(7))
-        let olderDate = calendar.date(byAdding: .month, value: -5, to: today) ?? today
-        let emptyMonth = String(olderDate.formatted(monthStyle).prefix(7))
-        let month = window.buttons["relief.desktopMonth." + currentMonth]
-        XCTAssertTrue(month.exists && month.isEnabled)
-        let olderMonth = window.buttons["relief.desktopMonth." + emptyMonth]
-        XCTAssertTrue(olderMonth.exists && !olderMonth.isEnabled)
-        if month.exists { month.click() }
-        XCTAssertTrue(window.descendants(matching: .any)["timeline.record.timeline-fixture-photo-0"].firstMatch
+        let dayStyle = Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)
+        let today = calendar.startOfDay(for: .now)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        let emptyDate = calendar.date(byAdding: .day, value: -7, to: today) ?? today
+        let yesterdayDot = window.buttons["relief.desktopFootprint." + yesterday.formatted(dayStyle)]
+        let emptyDot = window.buttons["relief.desktopFootprint." + emptyDate.formatted(dayStyle)]
+        XCTAssertTrue(yesterdayDot.exists && yesterdayDot.isEnabled)
+        XCTAssertTrue(emptyDot.exists && !emptyDot.isEnabled)
+
+        yesterdayDot.click()
+        XCTAssertTrue(yesterdayRecord.waitForExistence(timeout: 5))
+        XCTAssertFalse(recent.exists)
+        XCTAssertTrue(emptyDot.isEnabled)
+        emptyDot.click()
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        XCTAssertFalse(yesterdayRecord.exists)
+
+        yesterdayDot.click()
+        window.buttons["relief.desktopFootprintArchive"].click()
+        XCTAssertTrue(window.descendants(matching: .any)["timeline.record.timeline-fixture-photo-6"].firstMatch
             .waitForExistence(timeout: 5))
         window.buttons["workspace.page.overview"].click()
 
