@@ -2,10 +2,11 @@ import SwiftUI
 import ShakeCore
 
 public enum WorkspaceUtility {
-    case sync, agent
+    case cloudSync, sync, agent
 
     var id: String {
         switch self {
+        case .cloudSync: "iCloud 同步"
         case .sync: "局域网同步"
         case .agent: "Agent 接入"
         }
@@ -21,6 +22,7 @@ public struct ReliefDashboard: View {
     let search: () -> Void
     let filter: (ShakeCore.Category) -> Void
     let utility: (WorkspaceUtility) -> Void
+    let cloudSyncStatus: String
     let syncStatus: String
     let agentStatus: String
 
@@ -29,7 +31,7 @@ public struct ReliefDashboard: View {
                 day: @escaping (String) -> Void, search: @escaping () -> Void,
                 filter: @escaping (ShakeCore.Category) -> Void = { _ in },
                 utility: @escaping (WorkspaceUtility) -> Void = { _ in },
-                syncStatus: String = "", agentStatus: String = "") {
+                cloudSyncStatus: String = "", syncStatus: String = "", agentStatus: String = "") {
         self.store = store
         self.open = open
         self.add = add
@@ -38,6 +40,7 @@ public struct ReliefDashboard: View {
         self.search = search
         self.filter = filter
         self.utility = utility
+        self.cloudSyncStatus = cloudSyncStatus
         self.syncStatus = syncStatus
         self.agentStatus = agentStatus
     }
@@ -65,14 +68,12 @@ public struct ReliefDashboard: View {
         return Group {
             #if os(macOS)
             GeometryReader { geometry in
-                ScrollView {
-                    desktopBoard(width: min(1260, max(1, geometry.size.width - 44)),
-                                 height: geometry.size.height, selectedDay: selectedDay)
-                        .padding(.top, 16)
-                        .padding(.bottom, 28)
-                        .frame(maxWidth: .infinity)
-                }
+                desktopBoard(width: min(1260, max(1, geometry.size.width - 44)),
+                             height: geometry.size.height, selectedDay: selectedDay)
+                    .padding(.top, 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
+            .accessibilityElement(children: .contain)
             #else
             ScrollView {
                 VStack(spacing: 19) {
@@ -255,50 +256,36 @@ public struct ReliefDashboard: View {
         let mainWidth = max(1, width - sideWidth - gutter)
         let coverHeight = min(310, max(174, min(mainWidth * 0.43, height * 0.34)))
 
-        return VStack(spacing: 16) {
-            HStack {
-                Text(printed(now, "M月d日 EEEE"))
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Alloy.muted)
-                Spacer(minLength: 12)
+        return HStack(alignment: .top, spacing: gutter) {
+            VStack(spacing: 15) {
+                if let entry = store.records.first(where: { $0.media != nil }) {
+                    memoryCover(entry, height: coverHeight)
+                } else {
+                    Label("暂无照片回忆", systemImage: "photo")
+                        .font(.subheadline)
+                        .foregroundStyle(Alloy.muted)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 152)
+                        .relief(.rect(cornerRadius: 25), inset: true, depth: 4)
+                }
+                breakdownPanel
+                activity(selectedDay: selectedDay)
+                HStack(spacing: 14) {
+                    trendPanel
+                    connectionsPanel
+                        .frame(width: min(248, mainWidth * 0.46))
+                }
+            }
+            .frame(width: mainWidth)
+
+            VStack(spacing: 14) {
                 desktopSearch(width: min(288, width * 0.31))
-            }
-            HStack(alignment: .top, spacing: gutter) {
-                VStack(spacing: 18) {
-                    if let entry = store.records.first(where: { $0.media != nil }) {
-                        memoryCover(entry, height: coverHeight)
-                    } else {
-                        Label("暂无照片回忆", systemImage: "photo")
-                            .font(.subheadline)
-                            .foregroundStyle(Alloy.muted)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 152)
-                            .relief(.rect(cornerRadius: 25), inset: true, depth: 4)
-                    }
-                    breakdownPanel
-                }
-                .frame(width: mainWidth)
-
-                VStack(spacing: 14) {
-                    weekPanel(now: now)
-                    movementPanel(now: now)
-                }
-                .frame(width: sideWidth)
-            }
-            HStack(alignment: .top, spacing: gutter) {
-                VStack(spacing: 12) {
-                    activity(selectedDay: selectedDay)
-                    HStack(spacing: 14) {
-                        trendPanel
-                        connectionsPanel
-                            .frame(width: min(248, mainWidth * 0.46))
-                    }
-                }
-                .frame(width: mainWidth)
-
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                weekPanel(now: now)
+                movementPanel(now: now)
                 footprintDetails(selectedDay: selectedDay)
-                    .frame(width: sideWidth)
             }
+            .frame(width: sideWidth)
         }
         .frame(width: width)
     }
@@ -420,6 +407,7 @@ public struct ReliefDashboard: View {
 
     private func footprintDetails(selectedDay: Date?) -> some View {
         let records = footprintRecords(for: selectedDay)
+        let rowHeight: CGFloat = 60
         let title = selectedDay.map { printed($0, "M月d日") + "的记录" } ?? "最近记录"
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -449,24 +437,34 @@ public struct ReliefDashboard: View {
             }
             .padding(.bottom, 7)
 
-            if records.isEmpty {
-                Text("暂无记录")
-                    .font(.subheadline)
-                    .foregroundStyle(Alloy.muted)
-                    .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
-            } else {
-                GroovedRule()
-                LazyVStack(spacing: 0) {
-                    ForEach(records) { record in
-                        if record.id != records.first?.id { GroovedRule() }
-                        Button { open(record) } label: {
-                            ReliefRecordRow(store: store, record: record, showsTimestamp: true)
+            GroovedRule()
+            ScrollView {
+                if records.isEmpty {
+                    Text("暂无记录")
+                        .font(.subheadline)
+                        .foregroundStyle(Alloy.muted)
+                        .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(records) { record in
+                            Button { open(record) } label: {
+                                ReliefRecordRow(store: store, record: record, showsTimestamp: true)
+                                    .frame(height: rowHeight)
+                            }
+                            .buttonStyle(KeyPress())
+                            .accessibilityIdentifier("relief.desktopFootprintRecord." + record.id)
+                            .overlay(alignment: .top) {
+                                if record.id != records.first?.id { GroovedRule().allowsHitTesting(false) }
+                            }
                         }
-                        .buttonStyle(KeyPress())
-                        .accessibilityIdentifier("relief.desktopFootprintRecord." + record.id)
                     }
                 }
             }
+            .scrollIndicators(.never)
+            .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+            .frame(height: 3 * rowHeight)
+            .id(selectedDay)
+            .accessibilityIdentifier("relief.desktopFootprintRecords")
         }
         .padding(.horizontal, 14)
         .padding(.top, 12)
@@ -508,7 +506,7 @@ public struct ReliefDashboard: View {
         let values = weighIns
         return HStack(spacing: 10) {
             Label(latestWeight.map { $0 + " kg" } ?? "暂无体重记录", systemImage: ShakeCore.Category.weight.systemImage)
-                .font(.system(size: 18, weight: .medium).monospacedDigit())
+                .font(.system(size: 17, weight: .medium).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .layoutPriority(1)
@@ -516,19 +514,22 @@ public struct ReliefDashboard: View {
             if values.count > 1 {
                 WeightTrace(values: values)
                     .frame(minWidth: 38, maxWidth: 113)
-                    .frame(height: 25)
+                    .frame(height: 20)
             }
-            RoundKey(symbol: "arrow.up.right", title: "查看体重档案", diameter: 29) { filter(.weight) }
+            RoundKey(symbol: "arrow.up.right", title: "查看体重档案", diameter: 26) { filter(.weight) }
         }
-        .padding(.horizontal, 15)
-        .frame(minHeight: 64)
-        .relief(.rect(cornerRadius: 20), depth: 4.5)
+        .padding(.horizontal, 12)
+        .frame(height: 50)
+        .relief(.rect(cornerRadius: 17), depth: 4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("体重趋势")
     }
 
     private var connectionsPanel: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
+            connectionRow(.cloudSync, title: "iCloud 同步", status: cloudSyncStatus,
+                          symbol: "icloud")
+            GroovedRule()
             connectionRow(.sync, title: "iPhone 同步", status: syncStatus,
                           symbol: "iphone")
             GroovedRule()
@@ -583,6 +584,9 @@ public struct ReliefDashboard: View {
                 }
             }
         }
+        #if os(macOS)
+        .fixedSize(horizontal: false, vertical: true)
+        #endif
         .padding(.horizontal, 13)
         .padding(.vertical, 13)
         .relief(.rect(cornerRadius: 25), inset: true, depth: 4)

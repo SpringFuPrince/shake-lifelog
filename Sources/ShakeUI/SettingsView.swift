@@ -6,6 +6,8 @@ public struct SettingsView: View {
     @ObservedObject var cloud: CloudSettings
     @ObservedObject var store: ShakeStore
     private let localSync: AnyView?
+    private enum Destination: Hashable { case cloudSync }
+    @State private var path: [Destination]
     @State private var pendingAccount: CloudIdentity?
     @State private var showsEnable = false
     @State private var showsDeleted = false
@@ -31,14 +33,16 @@ public struct SettingsView: View {
         }
     }
 
-    public init(cloud: CloudSettings, store: ShakeStore, localSync: AnyView? = nil) {
+    public init(cloud: CloudSettings, store: ShakeStore, localSync: AnyView? = nil,
+                showsCloudSyncInitially: Bool = false) {
         self.cloud = cloud
         self.store = store
         self.localSync = localSync
+        _path = State(initialValue: showsCloudSyncInitially ? [.cloudSync] : [])
     }
 
     public var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(settingsTitle)
@@ -53,7 +57,7 @@ public struct SettingsView: View {
                     .relief(.rect(cornerRadius: 23), inset: true, depth: 4)
 
                     VStack(spacing: 0) {
-                        NavigationLink { cloudSyncSettings } label: {
+                        NavigationLink(value: Destination.cloudSync) {
                             settingsRow("iCloud 同步", symbol: "icloud", status: cloud.status)
                         }
                         .buttonStyle(KeyPress())
@@ -94,6 +98,7 @@ public struct SettingsView: View {
                 .pageWidth(620)
             }
             .background(Alloy.canvas.ignoresSafeArea())
+            .navigationDestination(for: Destination.self) { _ in cloudSyncSettings }
             #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
             #endif

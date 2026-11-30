@@ -7,7 +7,7 @@ final class AgentLifecycleTests: XCTestCase {
 
     func testReliefWorkspaceUsesStoredRecordsAndOpensSync() {
         let app = XCUIApplication()
-        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-AppleShowScrollBars", "Always"]
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launchEnvironment["SHAKE_UI_TEST_MCP_PORT"] = String(port)
         app.launchEnvironment["SHAKE_UI_TEST_PHOTO_GRID"] = "1"
@@ -23,6 +23,7 @@ final class AgentLifecycleTests: XCTestCase {
         XCTAssertTrue(search.exists)
         XCTAssertGreaterThan(search.frame.width, 180)
         XCTAssertLessThan(search.frame.width, 300)
+        XCTAssertEqual(window.buttons["relief.memory"].frame.minY, search.frame.minY, accuracy: 2)
         let movement = window.buttons["relief.desktopMovementArchive"]
         XCTAssertTrue(movement.exists)
         XCTAssertTrue(window.staticTexts["65"].exists)
@@ -47,9 +48,35 @@ final class AgentLifecycleTests: XCTestCase {
         XCTAssertTrue(yesterdayDot.exists && yesterdayDot.isEnabled)
         XCTAssertTrue(emptyDot.exists && !emptyDot.isEnabled)
 
+        let records = window.scrollViews["relief.desktopFootprintRecords"]
+        guard records.exists else {
+            XCTFail("Expected a scroll view inside the record card")
+            return
+        }
+        let viewportFrame = records.frame
+        let searchFrame = search.frame
+        let footprints = window.descendants(matching: .any)["relief.footprints"].firstMatch
+        XCTAssertTrue(footprints.exists)
+        let footprintsFrame = footprints.frame
+        let todayDot = window.buttons["relief.desktopFootprint." + today.formatted(dayStyle)]
+        let lastTodayRecord = window.buttons["relief.desktopFootprintRecord.timeline-fixture-photo-5"]
+        todayDot.click()
+        XCTAssertEqual(records.frame, viewportFrame)
+        XCTAssertEqual(footprints.frame, footprintsFrame)
+        records.scroll(byDeltaX: 0, deltaY: -viewportFrame.height * 2)
+        XCTAssertTrue(lastTodayRecord.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(lastTodayRecord.frame.midY, viewportFrame.minY)
+        XCTAssertLessThan(lastTodayRecord.frame.midY, viewportFrame.maxY)
+        XCTAssertEqual(search.frame, searchFrame)
+        XCTAssertEqual(footprints.frame, footprintsFrame)
+        XCTAssertEqual(window.scrollViews.count, 1)
+        XCTAssertEqual(window.scrollBars.count, 0)
+
         yesterdayDot.click()
         XCTAssertTrue(yesterdayRecord.waitForExistence(timeout: 5))
         XCTAssertFalse(recent.exists)
+        XCTAssertEqual(records.frame, viewportFrame)
+        XCTAssertEqual(footprints.frame, footprintsFrame)
         XCTAssertTrue(emptyDot.isEnabled)
         emptyDot.click()
         XCTAssertTrue(recent.waitForExistence(timeout: 5))
@@ -69,7 +96,11 @@ final class AgentLifecycleTests: XCTestCase {
         XCTAssertTrue(window.descendants(matching: .any)["timeline.record.timeline-fixture-photo-0"].firstMatch
             .waitForExistence(timeout: 5))
         XCTAssertFalse(window.descendants(matching: .any)["timeline.record.timeline-fixture-text"].firstMatch.exists)
-        window.buttons["workspace.page.sync"].click()
+        window.buttons["workspace.page.overview"].click()
+        window.buttons["relief.desktopConnection.iCloud 同步"].click()
+        XCTAssertTrue(window.buttons["启用 iCloud 同步"].waitForExistence(timeout: 5))
+        window.buttons["workspace.page.overview"].click()
+        window.buttons["relief.desktopConnection.局域网同步"].click()
         XCTAssertTrue(window.buttons["开启接收"].waitForExistence(timeout: 5))
     }
 

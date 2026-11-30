@@ -96,7 +96,7 @@ private struct MacRoot: View {
 }
 
 private struct MacWorkspace: View {
-    private enum Page { case overview, timeline, sync, agent, settings }
+    private enum Page { case overview, timeline, sync, agent, settings, cloudSync }
 
     @ObservedObject var cloud: CloudSettings
     @ObservedObject var store: ShakeStore
@@ -136,8 +136,8 @@ private struct MacWorkspace: View {
         case .overview:
             ReliefDashboard(store: store, open: { openRecord = $0 }, add: { archive(category: $0) },
                             archive: { archive() }, day: { archive(day: $0) }, search: { archive(search: true) },
-                            filter: { archive(category: $0) }, utility: { page = $0 == .sync ? .sync : .agent },
-                            syncStatus: syncStatus, agentStatus: server.status.label)
+                            filter: { archive(category: $0) }, utility: openUtility,
+                            cloudSyncStatus: cloud.status, syncStatus: syncStatus, agentStatus: server.status.label)
         case .timeline:
             TimelineView(store: store, retryMedia: retryMedia, initialDay: archiveDay, focusSearch: focusSearch)
                 .id(archiveID)
@@ -145,12 +145,13 @@ private struct MacWorkspace: View {
             NavigationStack { LANReceiverView(store: store, receiver: receiver) }
         case .agent:
             NavigationStack { AgentView(store: store, server: server) }
-        case .settings:
+        case .settings, .cloudSync:
             SettingsView(cloud: cloud, store: store, localSync: AnyView(
                 NavigationLink { LANReceiverView(store: store, receiver: receiver) } label: {
                     Label("局域网同步", systemImage: "wifi")
                 }
-            ))
+            ), showsCloudSyncInitially: page == .cloudSync)
+            .id(page)
         }
     }
 
@@ -178,7 +179,7 @@ private struct MacWorkspace: View {
     }
 
     private func sidebarItem(_ item: Page, title: String, symbol: String, id: String) -> some View {
-        let selected = page == item
+        let selected = page == item || (page == .cloudSync && item == .settings)
         return Button {
             if item == .timeline { archive() } else { page = item }
         } label: {
@@ -226,6 +227,14 @@ private struct MacWorkspace: View {
     }
 
     private var retryMedia: (() -> Void)? { cloud.enabled ? { cloud.retry() } : nil }
+
+    private func openUtility(_ utility: WorkspaceUtility) {
+        switch utility {
+        case .cloudSync: page = .cloudSync
+        case .sync: page = .sync
+        case .agent: page = .agent
+        }
+    }
 
     private var syncStatus: String {
         if receiver.isStarting { return "正在开启" }
