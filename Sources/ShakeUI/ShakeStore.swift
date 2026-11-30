@@ -49,7 +49,9 @@ public final class ShakeStore: ObservableObject {
             let daysAgo = index < 6 ? 0 : index - 5
             let day = calendar.date(byAdding: .day, value: -daysAgo, to: now) ?? now
             try repository.save(LifeRecord(id: id, category: .sport, capturedAt: day.addingTimeInterval(Double(-index)),
-                                           payload: RecordPayload(activity: "测试照片 \(index)"), media: refs))
+                                           payload: RecordPayload(activity: "测试照片 \(index)",
+                                                                  durationMinutes: daysAgo > 0 ? 25 + daysAgo * 5 : nil),
+                                           media: refs))
         }
         try repository.save(LifeRecord(id: "timeline-fixture-text", category: .knowledge, capturedAt: now,
                                        payload: RecordPayload(title: "测试文字记录")))

@@ -67,7 +67,7 @@ public struct ReliefDashboard: View {
             GeometryReader { geometry in
                 ScrollView {
                     desktopBoard(width: min(1260, max(1, geometry.size.width - 44)), selectedDay: selectedDay)
-                        .padding(.top, 27)
+                        .padding(.top, 16)
                         .padding(.bottom, 28)
                         .frame(maxWidth: .infinity)
                 }
@@ -247,29 +247,45 @@ public struct ReliefDashboard: View {
 
     #if os(macOS)
     private func desktopBoard(width: CGFloat, selectedDay: Date?) -> some View {
-        let sideWidth = min(380, max(235, width * 0.34))
-        let spacing: CGFloat = 16
-        let mainWidth = width - sideWidth - spacing
-        return VStack(alignment: .leading, spacing: spacing) {
-            desktopSearch(width: min(440, width * 0.48))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            HStack(spacing: spacing) {
-                if let entry = store.records.first(where: { $0.media != nil }) {
-                    memoryCover(entry, height: 216)
-                        .frame(width: mainWidth)
-                } else {
-                    RecessMessage(title: "暂无照片", detail: "含照片的记录会出现在这里。")
-                        .frame(width: mainWidth, height: 224)
+        let now = Date.now
+        let gutter: CGFloat = 24
+        let sideWidth = min(344, max(244, width * 0.33))
+        let mainWidth = width - sideWidth - gutter
+        let coverHeight = min(328, max(196, mainWidth * 0.43))
+
+        return VStack(spacing: 18) {
+            HStack {
+                Text(printed(now, "M月d日 EEEE"))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Alloy.muted)
+                Spacer(minLength: 12)
+                desktopSearch(width: min(288, width * 0.31))
+            }
+            HStack(alignment: .top, spacing: gutter) {
+                VStack(spacing: 18) {
+                    if let entry = store.records.first(where: { $0.media != nil }) {
+                        memoryCover(entry, height: coverHeight)
+                    } else {
+                        Label("暂无照片回忆", systemImage: "photo")
+                            .font(.subheadline)
+                            .foregroundStyle(Alloy.muted)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 152)
+                            .relief(.rect(cornerRadius: 25), inset: true, depth: 4)
+                    }
+                    footprintPanel(selectedDay: selectedDay)
+                    breakdownPanel
                 }
-                weekPanel.frame(width: sideWidth)
-            }
-            HStack(spacing: spacing) {
-                footprintPanel(selectedDay: selectedDay).frame(width: mainWidth)
-                breakdownPanel.frame(width: sideWidth)
-            }
-            HStack(spacing: spacing) {
-                trendPanel.frame(width: mainWidth)
-                connectionsPanel.frame(width: sideWidth)
+                .frame(width: mainWidth)
+
+                VStack(spacing: 14) {
+                    weekPanel(now: now)
+                    movementPanel(now: now)
+                    trendPanel
+                    connectionsPanel
+                        .padding(.top, 3)
+                }
+                .frame(width: sideWidth)
             }
         }
         .frame(width: width)
@@ -280,7 +296,7 @@ public struct ReliefDashboard: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 16, weight: .medium))
                 .padding(.leading, 16)
-                .frame(width: width, height: 42, alignment: .leading)
+                .frame(width: width, height: 38, alignment: .leading)
                 .relief(Capsule(), inset: true, depth: 4)
                 .contentShape(Capsule())
         }
@@ -291,9 +307,8 @@ public struct ReliefDashboard: View {
         .accessibilityIdentifier("relief.desktopSearch")
     }
 
-    private var weekPanel: some View {
+    private func weekPanel(now: Date) -> some View {
         let calendar = reliefCalendar
-        let now = Date.now
         let week = calendar.dateInterval(of: .weekOfYear, for: now)
         let start = week?.start ?? calendar.startOfDay(for: now)
         let dates = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
@@ -301,7 +316,7 @@ public struct ReliefDashboard: View {
         let counts = Dictionary(grouping: entries, by: \.captureDay).mapValues(\.count)
         let maximum = max(1, counts.values.max() ?? 0)
 
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 11) {
             HStack {
                 panelTitle("本周")
                 Spacer()
@@ -311,46 +326,89 @@ public struct ReliefDashboard: View {
                 }
             }
 
-            HStack(spacing: 13) {
+            HStack(spacing: 15) {
                 ZStack {
-                    Circle().strokeBorder(Alloy.line, lineWidth: 5)
+                    Circle().strokeBorder(Alloy.line, lineWidth: 4)
                     Circle()
                         .trim(from: 0, to: CGFloat(counts.count) / 7)
-                        .stroke(Alloy.accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .stroke(Alloy.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                    Text("\(counts.count)/7").font(.system(size: 18, weight: .semibold).monospacedDigit())
+                    Text("\(counts.count)/7").font(.system(size: 16, weight: .semibold).monospacedDigit())
                 }
-                .frame(width: 72, height: 72)
+                .padding(2)
+                .frame(width: 59, height: 59)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("本周 \(counts.count) 天有记录")
-                Text("\(entries.count) 条记录").font(.body.weight(.medium).monospacedDigit())
-            }
-            Spacer(minLength: 0)
-            HStack(alignment: .bottom, spacing: 5) {
-                ForEach(dates, id: \.self) { date in
-                    let count = counts[reliefDay(date), default: 0]
-                    VStack(spacing: 5) {
-                        Capsule().fill(count == 0 ? Alloy.line : Alloy.accent.opacity(0.68))
-                            .frame(height: count == 0 ? 2 : 4 + 9 * CGFloat(count) / CGFloat(maximum))
-                            .frame(height: 13, alignment: .bottom)
-                        Text(printed(date, "EEEEE")).font(.caption2).foregroundStyle(Alloy.muted)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("\(entries.count) 条记录").font(.subheadline.weight(.medium).monospacedDigit())
+                    HStack(alignment: .bottom, spacing: 4) {
+                        ForEach(dates, id: \.self) { date in
+                            let count = counts[reliefDay(date), default: 0]
+                            VStack(spacing: 4) {
+                                Capsule().fill(count == 0 ? Alloy.line : Alloy.accent.opacity(0.68))
+                                    .frame(height: count == 0 ? 2 : 4 + 10 * CGFloat(count) / CGFloat(maximum))
+                                    .frame(height: 14, alignment: .bottom)
+                                Text(printed(date, "EEEEE")).font(.caption2).foregroundStyle(Alloy.muted)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(printed(date, "M月d日") + "，\(count) 条记录")
+                        }
                     }
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(printed(date, "M月d日") + "，\(count) 条记录")
                 }
             }
         }
-        .padding(17)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 224)
         .relief(.rect(cornerRadius: 23), depth: 5)
+    }
+
+    private func movementPanel(now: Date) -> some View {
+        let calendar = reliefCalendar
+        let start = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)) ?? now
+        let entries = store.records.filter { $0.category == .sport && (start...now).contains($0.capturedAt) }
+        let minutes = entries.compactMap(\.payload.durationMinutes).reduce(Decimal.zero) { total, duration in
+            total + Decimal(max(0, duration))
+        }
+
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label("近 7 天运动", systemImage: ShakeCore.Category.sport.systemImage)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                RoundKey(symbol: "arrow.up.right", title: "查看运动档案", diameter: 27) { filter(.sport) }
+                    .accessibilityIdentifier("relief.desktopMovementArchive")
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                if minutes > 0 {
+                    Text(minutes.formatted(.number))
+                        .font(.system(size: 26, weight: .semibold).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                    Text("分钟").font(.subheadline).foregroundStyle(Alloy.muted)
+                } else {
+                    Text(entries.isEmpty ? "暂无记录" : "未填时长")
+                        .font(.subheadline)
+                        .foregroundStyle(Alloy.muted)
+                }
+                Spacer(minLength: 8)
+                if !entries.isEmpty {
+                    Text("\(entries.count) 次记录")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(Alloy.muted)
+                }
+            }
+            .frame(minHeight: 31, alignment: .leading)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .relief(.rect(cornerRadius: 20), inset: true, depth: 3)
     }
 
     private func footprintPanel(selectedDay: Date?) -> some View {
         let title = selectedDay == nil ? "查看档案" : "打开所选日期的时间线"
-        return HStack(spacing: 4) {
-            activity(selectedDay: selectedDay)
+        return activity(selectedDay: selectedDay, trailingInset: 27).overlay(alignment: .trailing) {
             Button {
                 if let selectedDay { day(reliefDay(selectedDay)) }
                 else { archive() }
@@ -364,6 +422,7 @@ public struct ReliefDashboard: View {
             .help(title)
             .accessibilityLabel(title)
             .accessibilityIdentifier("relief.desktopFootprintArchive")
+            .padding(.trailing, 5)
         }
     }
 
@@ -374,14 +433,14 @@ public struct ReliefDashboard: View {
             ForEach(ShakeCore.Category.allCases + (counts[.daily, default: 0] > 0 ? [.daily] : [])) { topic in
                 let count = counts[topic, default: 0]
                 Button { filter(topic) } label: {
-                    VStack(spacing: 8) {
+                    HStack(spacing: 7) {
                         Image(systemName: topic.systemImage)
                             .font(.system(size: 17, weight: .medium))
                         Text(count.formatted())
-                            .font(.system(size: 18, weight: .medium).monospacedDigit())
+                            .font(.system(size: 16, weight: .medium).monospacedDigit())
                             .foregroundStyle(Alloy.muted)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .frame(maxWidth: .infinity, minHeight: 43)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(KeyPress())
@@ -399,17 +458,19 @@ public struct ReliefDashboard: View {
         return HStack(spacing: 10) {
             Label(latestWeight.map { $0 + " kg" } ?? "暂无体重记录", systemImage: ShakeCore.Category.weight.systemImage)
                 .font(.system(size: 18, weight: .medium).monospacedDigit())
-                .fixedSize(horizontal: true, vertical: false)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .layoutPriority(1)
             Spacer(minLength: 8)
             if values.count > 1 {
                 WeightTrace(values: values)
-                    .frame(maxWidth: 245)
+                    .frame(minWidth: 38, maxWidth: 113)
                     .frame(height: 25)
             }
             RoundKey(symbol: "arrow.up.right", title: "查看体重档案", diameter: 29) { filter(.weight) }
         }
         .padding(.horizontal, 15)
-        .frame(height: 66)
+        .frame(minHeight: 64)
         .relief(.rect(cornerRadius: 20), depth: 4.5)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("体重趋势")
@@ -423,9 +484,7 @@ public struct ReliefDashboard: View {
             connectionRow(.agent, title: "本机 MCP", status: agentStatus,
                           symbol: "terminal")
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 6)
-        .relief(.rect(cornerRadius: 20), depth: 4.5)
+        .padding(.horizontal, 10)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("同步与接入")
     }
@@ -451,7 +510,7 @@ public struct ReliefDashboard: View {
     }
     #endif
 
-    private func activity(selectedDay: Date?) -> some View {
+    private func activity(selectedDay: Date?, trailingInset: CGFloat = 0) -> some View {
         let calendar = reliefCalendar
         let today = calendar.startOfDay(for: Date.now)
         let week = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
@@ -474,6 +533,7 @@ public struct ReliefDashboard: View {
             }
         }
         .padding(.horizontal, 13)
+        .padding(.trailing, trailingInset)
         .padding(.vertical, 13)
         .relief(.rect(cornerRadius: 25), inset: true, depth: 4)
         .accessibilityElement(children: .contain)
@@ -483,7 +543,7 @@ public struct ReliefDashboard: View {
 
     private var footprintRowHeight: CGFloat {
         #if os(macOS)
-        19
+        16
         #else
         14
         #endif

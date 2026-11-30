@@ -21,7 +21,11 @@ final class AgentLifecycleTests: XCTestCase {
         XCTAssertFalse(window.buttons["拍摄"].exists)
         let search = window.buttons["relief.desktopSearch"]
         XCTAssertTrue(search.exists)
-        XCTAssertGreaterThan(search.frame.width, 240)
+        XCTAssertGreaterThan(search.frame.width, 180)
+        XCTAssertLessThan(search.frame.width, 300)
+        let movement = window.buttons["relief.desktopMovementArchive"]
+        XCTAssertTrue(movement.exists)
+        XCTAssertTrue(window.staticTexts["65"].exists)
         let screenshot = XCTAttachment(screenshot: window.screenshot())
         screenshot.name = "ReliefMacWorkspace"
         screenshot.lifetime = .keepAlways
@@ -31,7 +35,7 @@ final class AgentLifecycleTests: XCTestCase {
         XCTAssertTrue(window.textFields["archiveSearch"].waitForExistence(timeout: 5))
         window.buttons["workspace.page.overview"].click()
 
-        window.buttons["workspace.category.sport"].click()
+        if movement.exists { movement.click() }
         XCTAssertTrue(window.descendants(matching: .any)["timeline.record.timeline-fixture-photo-0"].firstMatch
             .waitForExistence(timeout: 5))
         XCTAssertFalse(window.descendants(matching: .any)["timeline.record.timeline-fixture-text"].firstMatch.exists)
