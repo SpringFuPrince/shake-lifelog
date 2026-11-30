@@ -66,7 +66,8 @@ public struct ReliefDashboard: View {
             #if os(macOS)
             GeometryReader { geometry in
                 ScrollView {
-                    desktopBoard(width: min(1260, max(1, geometry.size.width - 44)), selectedDay: selectedDay)
+                    desktopBoard(width: min(1260, max(1, geometry.size.width - 44)),
+                                 height: geometry.size.height, selectedDay: selectedDay)
                         .padding(.top, 16)
                         .padding(.bottom, 28)
                         .frame(maxWidth: .infinity)
@@ -246,14 +247,14 @@ public struct ReliefDashboard: View {
     #endif
 
     #if os(macOS)
-    private func desktopBoard(width: CGFloat, selectedDay: Date?) -> some View {
+    private func desktopBoard(width: CGFloat, height: CGFloat, selectedDay: Date?) -> some View {
         let now = Date.now
         let gutter: CGFloat = 24
         let sideWidth = min(344, max(244, width * 0.33))
-        let mainWidth = width - sideWidth - gutter
-        let coverHeight = min(328, max(196, mainWidth * 0.43))
+        let mainWidth = max(1, width - sideWidth - gutter)
+        let coverHeight = min(310, max(174, min(mainWidth * 0.43, height * 0.34)))
 
-        return VStack(spacing: 18) {
+        return VStack(spacing: 16) {
             HStack {
                 Text(printed(now, "M月d日 EEEE"))
                     .font(.system(size: 14, weight: .medium))
@@ -287,8 +288,72 @@ public struct ReliefDashboard: View {
                 }
                 .frame(width: sideWidth)
             }
+            monthArchive(now: now)
         }
         .frame(width: width)
+    }
+
+    private func monthArchive(now: Date) -> some View {
+        let calendar = reliefCalendar
+        let currentMonth = calendar.dateInterval(of: .month, for: now)?.start ?? now
+        let months = (0..<6).reversed().compactMap { calendar.date(byAdding: .month, value: -$0, to: currentMonth) }
+        let monthsByKey = months.map { (date: $0, key: String(reliefDay($0).prefix(7))) }
+        let daysByMonth = Dictionary(grouping: store.records.lazy.map(\.captureDay)) { String($0.prefix(7)) }
+        let maximum = monthsByKey.map { daysByMonth[$0.key]?.count ?? 0 }.max() ?? 0
+
+        return HStack(spacing: 18) {
+            Label("按月回看", systemImage: "calendar")
+                .font(.system(size: 15, weight: .semibold))
+                .fixedSize()
+                .accessibilityAddTraits(.isHeader)
+
+            HStack(spacing: 12) {
+                ForEach(monthsByKey, id: \.key) { month in
+                    let days = daysByMonth[month.key, default: []]
+                    monthKey(month.date, id: month.key, count: days.count, maximum: maximum, latestDay: days.max())
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .relief(.rect(cornerRadius: 22), depth: 4.5)
+    }
+
+    private func monthKey(_ month: Date, id: String, count: Int, maximum: Int, latestDay: String?) -> some View {
+        let title = printed(month, "yyyy年M月")
+        return Button {
+            if let latestDay { day(latestDay) }
+        } label: {
+            VStack(spacing: 9) {
+                HStack(spacing: 4) {
+                    Text(printed(month, "M月"))
+                        .font(.subheadline.weight(.medium))
+                    Spacer(minLength: 0)
+                    Text(count.formatted())
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(Alloy.muted)
+                }
+                Capsule()
+                    .fill(Alloy.line)
+                    .overlay(alignment: .leading) {
+                        if count > 0 {
+                            GeometryReader { geometry in
+                                Capsule()
+                                    .fill(Alloy.accent)
+                                    .frame(width: max(4, geometry.size.width * CGFloat(count) / CGFloat(max(1, maximum))))
+                            }
+                        }
+                    }
+                    .frame(height: 4)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KeyPress())
+        .disabled(latestDay == nil)
+        .help(latestDay == nil ? title + "没有记录" : "查看" + title + "的档案")
+        .accessibilityLabel(title + "，\(count) 条记录")
+        .accessibilityIdentifier("relief.desktopMonth." + id)
     }
 
     private func desktopSearch(width: CGFloat) -> some View {

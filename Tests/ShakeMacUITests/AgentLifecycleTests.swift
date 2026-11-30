@@ -31,6 +31,21 @@ final class AgentLifecycleTests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
 
+        let calendar = Calendar(identifier: .gregorian)
+        let monthStyle = Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)
+        let today = Date.now
+        let currentMonth = String(today.formatted(monthStyle).prefix(7))
+        let olderDate = calendar.date(byAdding: .month, value: -5, to: today) ?? today
+        let emptyMonth = String(olderDate.formatted(monthStyle).prefix(7))
+        let month = window.buttons["relief.desktopMonth." + currentMonth]
+        XCTAssertTrue(month.exists && month.isEnabled)
+        let olderMonth = window.buttons["relief.desktopMonth." + emptyMonth]
+        XCTAssertTrue(olderMonth.exists && !olderMonth.isEnabled)
+        if month.exists { month.click() }
+        XCTAssertTrue(window.descendants(matching: .any)["timeline.record.timeline-fixture-photo-0"].firstMatch
+            .waitForExistence(timeout: 5))
+        window.buttons["workspace.page.overview"].click()
+
         search.click()
         XCTAssertTrue(window.textFields["archiveSearch"].waitForExistence(timeout: 5))
         window.buttons["workspace.page.overview"].click()
