@@ -12,8 +12,8 @@ configs:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: "2"
     GENERATE_INFOPLIST_FILE: YES
     SHAKE_CLOUD_ENABLED: NO
   configs:
@@ -57,7 +57,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 用于自动将拾刻记录和照片同步到同一 Wi-Fi 下已配对的 Mac。
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 用于与同一 Wi-Fi 下已配对的 Mac 同步拾刻记录和照片。
         INFOPLIST_KEY_NSCameraUsageDescription: 用于拍照记录。照片分类在设备上进行。
       configs:
         CloudDevelopment:
@@ -79,7 +79,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: cn.shake.lifelog.mac
         PRODUCT_NAME: Shake
         INFOPLIST_FILE: Apps/macOS/Info.plist
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 用于接收同一 Wi-Fi 下 iPhone 发送的拾刻记录和照片。
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 用于与同一 Wi-Fi 下已配对的 iPhone 同步拾刻记录和照片。
       configs:
         CloudDevelopment:
           CODE_SIGN_ENTITLEMENTS: Apps/macOS/Shake.entitlements

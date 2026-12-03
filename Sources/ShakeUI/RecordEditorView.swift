@@ -100,7 +100,7 @@ public struct RecordEditorView: View {
                     Text("建议类别 " + suggestedCategories.joined(separator: "、"))
                         .font(.caption).foregroundStyle(Alloy.muted)
                 }
-                CategoryBank(selection: draft.needsCategory ? nil : draft.category, editing: true) { category in
+                CategoryBank(selection: draft.needsCategory ? [] : [draft.category], purpose: .editor) { category in
                     RecordFeedback.play(.choice)
                     focus = nil
                     let changed = draft.category != category

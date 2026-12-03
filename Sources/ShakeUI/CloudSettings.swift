@@ -42,7 +42,7 @@ public final class CloudSettings: ObservableObject {
         if checkingAccount || syncing { return "正在同步" }
         if failure != nil { return "同步异常" }
         if !enabled { return "未启用" }
-        if (try? store.repository.pendingChanges(limit: 1).isEmpty) == false { return "待同步" }
+        if (try? store.repository.pendingChanges(limit: 1, on: .currentDevice).isEmpty) == false { return "待同步" }
         return dataAsOf == nil ? "正在同步" : "已同步"
     }
 
@@ -191,7 +191,7 @@ public final class CloudSettings: ObservableObject {
 
     public func scheduleLocalChange() {
         guard enabled, activeSync == nil, pendingRetry == nil,
-              (try? store.repository.pendingChanges(limit: 1).isEmpty) == false else { return }
+              (try? store.repository.pendingChanges(limit: 1, on: .currentDevice).isEmpty) == false else { return }
         pendingRetry = Task {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
@@ -212,7 +212,9 @@ public final class CloudSettings: ObservableObject {
                 activeSync = nil
             }
             do {
+                #if os(iOS)
                 target.purgeExpired()
+                #endif
                 _ = try await sync.synchronize(repository: target.repository, media: target.media,
                                                expected: account, onRecords: target.refresh)
             } catch is CancellationError {
@@ -230,6 +232,7 @@ public final class CloudSettings: ObservableObject {
         return failure == nil
     }
 
+    #if os(iOS)
     public func clearDevice() async throws {
         let target = store
         await disable()
@@ -237,6 +240,7 @@ public final class CloudSettings: ObservableObject {
         try target.media.clear()
         try target.refresh()
         dataAsOf = nil
+        try await target.lifeMemory.clear()
     }
 
     public func clearCloud() async throws {
@@ -252,7 +256,9 @@ public final class CloudSettings: ObservableObject {
         for record in try target.repository.clearCloudRecords() { try target.media.remove(record: record) }
         try target.refresh()
         retry()
+        try await target.lifeMemory.clear()
     }
+    #endif
 
     private func transferLocal(to destination: ShakeStore) throws {
         for record in try local.repository.list(includeDeleted: true, limit: Int.max) {

@@ -34,14 +34,16 @@ public struct CloudSync {
 
     @MainActor
     public func synchronize(repository: RecordRepository, media: MediaStore, expected: CloudIdentity,
+                            on device: RecordSyncWriter = .currentDevice,
                             onRecords: () throws -> Void) async throws -> Date {
         try await checkIdentity(expected)
         do {
+            if device == .iPhone { try repository.claimPhoneWrites() }
             try await ensureZone(repository: repository)
-            try await pull(repository: repository, media: media, expected: expected, onRecords: onRecords)
+            try await pull(repository: repository, media: media, expected: expected, on: device, onRecords: onRecords)
             let dataAsOf = Date.now
             try repository.setSyncValue(dataAsOf.ISO8601Format(), for: "cloud.last_pull")
-            let failedUploads = try await push(repository: repository, media: media, expected: expected)
+            let failedUploads = try await push(repository: repository, media: media, expected: expected, on: device)
             try onRecords()
             let failedMedia = try await fetchMedia(repository: repository, media: media, expected: expected,
                                                    onRecords: onRecords)
@@ -82,7 +84,8 @@ public struct CloudSync {
     }
 
     @MainActor
-    private func pull(repository: RecordRepository, media: MediaStore, expected: CloudIdentity, onRecords: () throws -> Void) async throws {
+    private func pull(repository: RecordRepository, media: MediaStore, expected: CloudIdentity,
+                      on device: RecordSyncWriter, onRecords: () throws -> Void) async throws {
         var token: CKServerChangeToken?
         if let value = try repository.syncValue("cloud.token"), let data = Data(base64Encoded: value) {
             token = try NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: data)
@@ -108,7 +111,7 @@ public struct CloudSync {
                 let record = try result.get().record
                 let incoming = try decode(record)
                 let previous = try repository.get(incoming.id, includeDeleted: true)
-                try repository.applyRemote(incoming)
+                try repository.applyRemote(incoming, on: device)
                 if let previous, previous.media != nil,
                    try repository.get(incoming.id, includeDeleted: true)?.media == nil {
                     try media.remove(record: previous)
@@ -128,8 +131,8 @@ public struct CloudSync {
         }
     }
 
-    private func push(repository: RecordRepository, media: MediaStore, expected: CloudIdentity) async throws -> Int {
-        let pending = try repository.pendingChanges(limit: Int.max)
+    private func push(repository: RecordRepository, media: MediaStore, expected: CloudIdentity, on device: RecordSyncWriter) async throws -> Int {
+        let pending = try repository.pendingChanges(limit: Int.max, on: device)
         var failures = 0
         for record in pending {
             try await checkIdentity(expected)
@@ -142,14 +145,21 @@ public struct CloudSync {
             }
             try await checkIdentity(expected)
             guard let current = try repository.get(record.id, includeDeleted: true),
-                  current.dirty, current.updatedAt == record.updatedAt else { continue }
+                  current.dirty, current.updatedAt == record.updatedAt,
+                  device == .iPhone || current.isMacCreation else { continue }
 
             var outgoing = current
+            if device == .iPhone { outgoing.syncWriter = .iPhone }
             let previous = cloud["body"] == nil ? nil : try decode(cloud)
             if let previous {
-                if previous.deletedAt != nil, outgoing.deletedAt == nil,
-                   !previous.allowsRestore(outgoing) {
-                    try repository.applyRemote(previous)
+                if device == .mac {
+                    // An existing iCloud record is never updated by the Mac, including after a lost receipt.
+                    try repository.applyRemote(previous, on: device)
+                    try repository.markSynced(id: current.id, revision: previous.revision, matching: current.updatedAt)
+                    continue
+                }
+                if previous.retainsSyncState(over: outgoing) {
+                    try repository.applyRemote(previous, on: device)
                     continue
                 }
                 outgoing.revision = previous.revision + 1
@@ -175,7 +185,7 @@ public struct CloudSync {
                 let accepted = try decode(saved)
                 try repository.markSynced(id: current.id, revision: accepted.revision, matching: current.updatedAt)
             } catch let error as CKError where error.code == .serverRecordChanged {
-                if let server = error.serverRecord { try repository.applyRemote(decode(server)) }
+                if let server = error.serverRecord { try repository.applyRemote(decode(server), on: device) }
                 continue
             }
         }

@@ -11,6 +11,7 @@ public final class ShakeStore: ObservableObject {
 
     public let repository: RecordRepository
     public let media: MediaStore
+    let lifeMemory: LifeMemoryService
     private var toastTask: Task<Void, Never>?
 
     public init(root: URL? = nil) throws {
@@ -19,6 +20,7 @@ public final class ShakeStore: ObservableObject {
             .appendingPathComponent("Shake", isDirectory: true)
         repository = try RecordRepository(path: support.appendingPathComponent("shake.sqlite").path)
         media = try MediaStore(root: support.appendingPathComponent("Media", isDirectory: true))
+        lifeMemory = LifeMemoryService(mediaRoot: media.root)
         try refresh()
     }
 
@@ -33,11 +35,16 @@ public final class ShakeStore: ObservableObject {
     }
 
     #if DEBUG
-    public func seedTimelinePhotoFixture() throws {
+    public func seedTimelinePhotoFixture(portraitMemories: Bool = false) throws {
         let calendar = Calendar.current
         let now = calendar.startOfDay(for: .now).addingTimeInterval(12 * 60 * 60)
         for (index, color) in [Color.indigo, .orange, .pink, .teal, .brown, .purple, .green, .blue].enumerated() {
-            let renderer = ImageRenderer(content: color.frame(width: 80, height: 80))
+            let portrait = portraitMemories && index >= 6
+            let renderer = ImageRenderer(content: color.overlay(alignment: .top) {
+                if portrait { Color.white.opacity(0.75).frame(height: 12) }
+            }.overlay(alignment: .bottom) {
+                if portrait { Color.yellow.frame(height: 12) }
+            }.frame(width: 80, height: portrait ? 120 : 80))
             #if os(iOS)
             let data = renderer.uiImage?.jpegData(compressionQuality: 0.8)
             #else
@@ -64,7 +71,8 @@ public final class ShakeStore: ObservableObject {
     public func save(_ draft: RecordDraft, photo: Data?) async throws {
         guard draft.canSave, draft.hasPhoto == (photo != nil) else { throw ShakeError.invalidRecord }
         var record = LifeRecord(category: draft.category, capturedAt: draft.capturedAt,
-                                timezone: draft.timeZone.identifier, payload: draft.payloadForSave, source: draft.source)
+                                timezone: draft.timeZone.identifier, payload: draft.payloadForSave, source: draft.source,
+                                syncWriter: .currentDevice)
         if let photo {
             let media = self.media
             let id = record.id
@@ -86,6 +94,7 @@ public final class ShakeStore: ObservableObject {
         showToast("已保存")
     }
 
+    #if os(iOS)
     public func update(_ id: String, draft: RecordDraft) throws {
         guard draft.canSave, var record = try repository.get(id) else { throw ShakeError.invalidRecord }
         record.category = draft.category
@@ -94,6 +103,7 @@ public final class ShakeStore: ObservableObject {
         record.timezone = draft.timeZone.identifier
         record.updatedAt = .now
         record.dirty = true
+        record.syncWriter = .iPhone
         try repository.save(record)
         try refresh()
     }
@@ -115,6 +125,7 @@ public final class ShakeStore: ObservableObject {
             if deletedRecords != remaining { deletedRecords = remaining }
         } catch { errorMessage = error.localizedDescription }
     }
+    #endif
 
     public func report(_ action: () throws -> Void) {
         do { try action() } catch { errorMessage = error.localizedDescription }

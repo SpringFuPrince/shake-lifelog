@@ -2,6 +2,55 @@ import XCTest
 @testable import ShakeCore
 
 final class RepositorySyncTests: XCTestCase {
+    func testMacCloudUploadsOnlyNewManualRecords() throws {
+        try withRepository { repository in
+            let creation = LifeRecord(category: .daily, payload: RecordPayload(note: "new"), syncWriter: .mac)
+            let phone = LifeRecord(category: .daily, payload: RecordPayload(note: "iPhone"), syncWriter: .iPhone)
+            let legacy = LifeRecord(category: .daily, payload: RecordPayload(note: "legacy"))
+            let deletion = LifeRecord(category: .daily, payload: RecordPayload(), deletedAt: .now, syncWriter: .mac)
+            for record in [creation, phone, legacy, deletion] { try repository.save(record) }
+            XCTAssertEqual(try repository.pendingChanges(on: .mac).map(\.id), [creation.id])
+            try repository.markSynced(id: creation.id, revision: 1)
+            XCTAssertTrue(try repository.pendingChanges(on: .mac).isEmpty)
+        }
+    }
+
+    func testPhoneTombstoneBeatsMacCreationAndStaleCloudCopies() throws {
+        try withRepository { repository in
+            let creation = LifeRecord(category: .daily, payload: RecordPayload(note: "seed"), syncWriter: .mac)
+            try repository.save(creation)
+            var phone = creation
+            phone.syncWriter = .iPhone
+            phone.deletedAt = creation.updatedAt.addingTimeInterval(-10)
+            phone.updatedAt = try XCTUnwrap(phone.deletedAt)
+            phone.revision = 1
+            try repository.applyRemote(phone, on: .mac)
+            XCTAssertNil(try repository.get(creation.id))
+
+            var replay = creation
+            replay.revision = 2
+            try repository.applyRemote(replay, on: .mac)
+            try repository.applyRemote(replay, on: .iPhone)
+            XCTAssertNil(try repository.get(creation.id))
+
+            var stalePhone = phone
+            stalePhone.deletedAt = nil
+            stalePhone.updatedAt = phone.updatedAt.addingTimeInterval(-5)
+            stalePhone.revision = 3
+            try repository.applyRemote(stalePhone, on: .mac)
+            XCTAssertNil(try repository.get(creation.id))
+
+            var restored = phone
+            restored.deletedAt = nil
+            restored.restoredFrom = phone.deletedAt
+            restored.updatedAt = phone.updatedAt.addingTimeInterval(1)
+            restored.revision = 4
+            try repository.applyRemote(restored, on: .mac)
+            XCTAssertTrue(try repository.get(creation.id)?.explicitlyRestores(XCTUnwrap(phone.deletedAt)) == true)
+            XCTAssertTrue(try repository.pendingChanges(on: .mac).isEmpty)
+        }
+    }
+
     func testPhotoLocationSurvivesCategoryChangesStorageAndTransfer() throws {
         try withRepository { repository in
             let location = try XCTUnwrap(CaptureLocation(latitude: 31.23, longitude: 121.47, horizontalAccuracy: 20))
@@ -114,6 +163,42 @@ final class RepositorySyncTests: XCTestCase {
             try repository.applyRemote(cloud)
             XCTAssertEqual(try repository.get(record.id)?.revision, 2)
             XCTAssertEqual(try repository.pendingChanges().first?.id, record.id)
+        }
+    }
+
+    func testCloudDeletionWinsAgainstALaterEditThatDidNotRestoreIt() throws {
+        try withRepository { repository in
+            let deletedAt = Date.now
+            let edit = LifeRecord(category: .daily, payload: RecordPayload(note: "edited offline"),
+                                  updatedAt: deletedAt.addingTimeInterval(10), revision: 1, syncWriter: .iPhone)
+            try repository.save(edit)
+
+            var receivedDeletion = edit
+            receivedDeletion.deletedAt = deletedAt
+            receivedDeletion.updatedAt = deletedAt
+            receivedDeletion.revision = 2
+            try repository.applyRemote(receivedDeletion)
+
+            XCTAssertNil(try repository.get(edit.id))
+            XCTAssertEqual(try repository.get(edit.id, includeDeleted: true)?.revision, 2)
+            XCTAssertTrue(try repository.pendingChanges().isEmpty)
+        }
+    }
+
+    func testCloudDeletionRepairsADirtyEditAlreadyMarkedAtTheSameRevision() throws {
+        try withRepository { repository in
+            let deletedAt = Date.now
+            let edit = LifeRecord(category: .daily, payload: RecordPayload(note: "edited offline"),
+                                  updatedAt: deletedAt.addingTimeInterval(10), revision: 2, syncWriter: .iPhone)
+            try repository.save(edit)
+
+            var receivedDeletion = edit
+            receivedDeletion.deletedAt = deletedAt
+            receivedDeletion.updatedAt = deletedAt
+            try repository.applyRemote(receivedDeletion)
+
+            XCTAssertNil(try repository.get(edit.id))
+            XCTAssertTrue(try repository.pendingChanges().isEmpty)
         }
     }
 

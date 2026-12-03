@@ -1,3 +1,4 @@
+import ShakeUI
 import AVFoundation
 import SwiftUI
 
@@ -310,7 +311,8 @@ final class PreviewView: UIView {
         super.init(frame: .zero)
         layer.addSublayer(previewLayer)
         focusRing.fillColor = UIColor.clear.cgColor
-        focusRing.strokeColor = UIColor(red: 0.58, green: 0.97, blue: 0.84, alpha: 1).cgColor
+        // focusRing.strokeColor = UIColor(red: 0.58, green: 0.97, blue: 0.84, alpha: 1).cgColor
+        focusRing.strokeColor = UIColor(Alloy.onDial).cgColor
         focusRing.lineWidth = 2
         focusRing.shadowColor = UIColor.black.cgColor
         focusRing.shadowOpacity = 0.7

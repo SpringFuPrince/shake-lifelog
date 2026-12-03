@@ -52,12 +52,8 @@ struct CameraView: View {
                                canShoot: camera.state == .ready && draft == nil && !processing && !camera.isCapturing && !camera.isSwitching,
                                zoomTo: camera.setZoom, toggleFacing: camera.toggleFacing, shoot: camera.capture)
                         .frame(maxWidth: .infinity)
-                    Capsule()
-                        .fill(camera.state == .ready ? CameraFinish.ready : CameraFinish.edge.opacity(0.25))
-                        .frame(width: 17, height: 5)
+                    CameraReadyLight(isReady: camera.state == .ready)
                         .padding(12)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
                 }
             }
             .frame(width: width)
@@ -97,7 +93,7 @@ struct CameraView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let toast = store.toast { Text(toast).padding(12).background(.white).foregroundStyle(.black).clipShape(Capsule()).padding(.bottom, 120) }
+            if let toast = store.toast { Text(toast).padding(12).foregroundStyle(Alloy.ink).relief(Capsule(), depth: 3).padding(.bottom, 120) }
         }
         .alert("相机", isPresented: Binding(
             get: { camera.state == .ready && camera.error != nil },
@@ -114,17 +110,22 @@ struct CameraView: View {
             Image(systemName: "camera.fill").font(.largeTitle)
             Text(camera.state == .denied ? "相机权限未开启，也可以手动记录" : "相机暂不可用，也可以手动记录")
             if let reason = camera.error { Text(reason).font(.caption2).opacity(0.8).multilineTextAlignment(.center) }
-            HStack(spacing: 12) {
-                Button("手动记录", action: onManual)
-                if camera.state == .denied {
-                    Button("去设置开启") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
-                        .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
-                } else {
-                    Button("重试") { camera.error = nil; camera.prepare() }
-                        .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { permissionActions }.fixedSize(horizontal: true, vertical: false)
+                VStack(spacing: 12) { permissionActions }
             }
-        }.foregroundStyle(.white).padding(24).background(.black.opacity(0.72)).clipShape(RoundedRectangle(cornerRadius: 18)).padding()
+        }.foregroundStyle(Alloy.ink).padding(24).relief(.rect(cornerRadius: 18), depth: 4).padding()
+    }
+
+    @ViewBuilder private var permissionActions: some View {
+        ReliefActionButton("手动记录", symbol: "square.and.pencil", action: onManual)
+        if camera.state == .denied {
+            ReliefActionButton("去设置开启", symbol: "gearshape") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+        } else {
+            ReliefActionButton("重试", symbol: "arrow.clockwise") { camera.error = nil; camera.prepare() }
+        }
     }
     private func recordCaptureTiming(saveBeganAt: TimeInterval) {
         let completedAt = ProcessInfo.processInfo.systemUptime
@@ -155,5 +156,40 @@ struct CameraView: View {
             classifierMessage = decision.modelUnavailable ? ClassifierError.invalidLabels.localizedDescription : nil
             draft = review
         }
+    }
+}
+
+private struct CameraReadyLight: View {
+    let isReady: Bool
+
+    var body: some View {
+        let glass = Capsule()
+        let tint = isReady ? CameraFinish.ready : CameraFinish.edge.opacity(0.45)
+        glass
+            .fill(.linearGradient(colors: [CameraFinish.dark.opacity(0.44), .white.opacity(0.68)],
+                                  startPoint: .top, endPoint: .bottom))
+            .overlay {
+                glass
+                    .fill(tint.shadow(.inner(color: CameraFinish.dark.opacity(0.52), radius: 1.4, x: 0, y: 0.9)))
+                    .overlay {
+                        glass.strokeBorder(
+                            .linearGradient(colors: [.white.opacity(0.68), .clear, .white.opacity(0.28)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: 0.55
+                        )
+                    }
+                    .overlay(alignment: .topLeading) {
+                        Capsule()
+                            .fill(.linearGradient(colors: [.white.opacity(0.86), .white.opacity(0.04)],
+                                                  startPoint: .leading, endPoint: .trailing))
+                            .frame(width: 9, height: 1.8)
+                            .padding(.leading, 3)
+                            .padding(.top, 0.95)
+                    }
+                    .padding(1)
+            }
+            .frame(width: 18, height: 8)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

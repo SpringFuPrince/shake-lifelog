@@ -3,65 +3,124 @@ import ShakeCore
 import ShakeUI
 import SwiftUI
 
-struct LANReceiverView: View {
+struct MacSyncView: View {
+    @ObservedObject var cloud: CloudSettings
     @ObservedObject var store: ShakeStore
     @ObservedObject var receiver: LANReceiver
-    @State private var refreshError: String?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("局域网同步").font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                Text("让 iPhone 和 Mac 连接同一 Wi-Fi。在 iPhone 的「我的 → 局域网同步」扫描二维码。")
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 16) {
-                    if let pairing = receiver.pairing {
-                        if let image = Self.qrImage(for: pairing.code) {
-                            Image(nsImage: image)
-                                .interpolation(.none)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 224, height: 224)
-                                .padding(12)
-                                .background(.white, in: RoundedRectangle(cornerRadius: 12))
-                                .padding(5)
-                                .relief(.rect(cornerRadius: 17), inset: true, depth: 3)
-                                .accessibilityLabel("拾刻局域网配对二维码")
+        NavigationStack {
+            ScrollView {
+                HStack(alignment: .top, spacing: 16) {
+                    CloudSyncCard(cloud: cloud)
+                    lanCard
+                }
+                .foregroundStyle(Alloy.ink)
+                .frame(maxWidth: 760)
+                .padding(24)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .background(Alloy.canvas.ignoresSafeArea())
+            .navigationDestination(for: LANPairingPage.self) { _ in
+                LANReceiverView(store: store, receiver: receiver, startReceiver: startReceiver)
+            }
+        }
+    }
+
+    private var lanCard: some View {
+        WorkspaceSyncCard("局域网同步", symbol: "wifi", status: status,
+                          detail: receiver.pendingSync == nil ? "接收 iPhone 的变更，将 Mac 新建的记录与照片传到 iPhone。"
+                              : "等待 iPhone 返回结果。请让 iPhone 保持拾刻在前台。",
+                          lastSync: receiver.lastSync, issue: receiver.message ?? receiver.syncMessage) {
+            if receiver.isEnabled {
+                if receiver.pairing != nil {
+                    ReliefActionButton("立即同步", symbol: "arrow.clockwise", busy: receiver.pendingSync != nil) {
+                        receiver.requestSync()
+                    }
+                    .accessibilityLabel("立即进行局域网同步")
+                    .accessibilityIdentifier("sync.lan.now")
+                } else {
+                    ReliefActionButton("重试接收", symbol: "arrow.clockwise", busy: receiver.isStarting, action: startReceiver)
+                }
+                NavigationLink(value: LANPairingPage()) {
+                    ReliefActionLabel("配对管理", symbol: "qrcode")
+                }
+                .buttonStyle(KeyPress())
+                .accessibilityIdentifier("sync.lan.manage")
+            } else {
+                NavigationLink(value: LANPairingPage()) {
+                    ReliefActionLabel("配对 iPhone", symbol: "qrcode", prominent: true)
+                }
+                .buttonStyle(KeyPress())
+                .accessibilityIdentifier("sync.lan.pair")
+            }
+        }
+    }
+
+    private var status: String {
+        if receiver.isStarting { return "正在开启" }
+        if receiver.pendingSync != nil { return "等待 iPhone" }
+        if receiver.isEnabled, receiver.message != nil || receiver.syncMessage != nil { return "等待重试" }
+        if !receiver.isEnabled { return "未开启" }
+        return receiver.lastSync == nil ? "接收已开启" : "已同步"
+    }
+
+    private func startReceiver() {
+        receiver.maintain(repository: store.repository, media: store.media, enable: true) {
+            store.report { try store.refresh() }
+        }
+    }
+}
+
+private struct LANPairingPage: Hashable {}
+
+private struct LANReceiverView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var store: ShakeStore
+    @ObservedObject var receiver: LANReceiver
+    let startReceiver: () -> Void
+
+    var body: some View {
+        ReliefSettingsPage("配对 iPhone") {
+            ReliefSettingsGroup {
+                HStack(alignment: .top, spacing: 24) {
+                    if let pairing = receiver.pairing, let image = Self.qrImage(for: pairing.code) {
+                        Image(nsImage: image)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 208, height: 208)
+                            .padding(14)
+                            .background(.white, in: .rect(cornerRadius: 13))
+                            .accessibilityLabel("拾刻局域网配对二维码")
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let pairing = receiver.pairing {
+                            Label(pairing.name, systemImage: "desktopcomputer").font(.headline)
+                        } else if receiver.isStarting {
+                            ProgressView("正在开启接收…").controlSize(.small)
                         }
-                        Text(pairing.name).font(.headline)
-                        Text("配对后，Mac 打开拾刻时会自动接收。iPhone 上的修改、删除、恢复和照片会同步到 Mac。")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Button("关闭接收并解除配对") { receiver.disable(repository: store.repository) }
-                    } else {
-                        Label("等待开启接收", systemImage: "wifi").font(.headline)
-                        Button(receiver.isStarting ? "正在开启…" : "开启接收") {
-                            refreshError = nil
-                            receiver.maintain(repository: store.repository, media: store.media, enable: true) {
-                                do { try store.refresh() }
-                                catch { refreshError = error.localizedDescription }
+                        Text("让两台设备连接同一 Wi-Fi，在 iPhone 的「我的」中选择「配对 Mac」，扫描此二维码。")
+                            .foregroundStyle(Alloy.muted)
+                        if let message = receiver.message {
+                            Text(message).foregroundStyle(Alloy.muted)
+                            ReliefActionButton("重试接收", symbol: "arrow.clockwise", action: startReceiver)
+                        }
+                        if receiver.isEnabled {
+                            ReliefActionButton("关闭接收并解除配对", role: .destructive) {
+                                receiver.disable(repository: store.repository)
+                                if !receiver.isEnabled { dismiss() }
                             }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(receiver.isStarting)
                     }
-                    if receiver.importedCount + receiver.skippedCount + receiver.rejectedCount > 0 {
-                        Text("已导入 \(receiver.importedCount) 条，已存在 \(receiver.skippedCount) 条，失败 \(receiver.rejectedCount) 条")
-                            .font(.subheadline)
-                    }
-                    if let message = receiver.message ?? refreshError {
-                        Text(message).font(.subheadline).foregroundStyle(.secondary)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
-                .modifier(ShakeCard())
             }
-            .frame(maxWidth: 500, alignment: .leading)
-            .padding(28)
-            .frame(maxWidth: .infinity)
         }
-        .background(ShakeTheme.paper.ignoresSafeArea())
-
+        .onAppear {
+            if !receiver.isEnabled { startReceiver() }
+        }
     }
 
     private static func qrImage(for code: String) -> NSImage? {

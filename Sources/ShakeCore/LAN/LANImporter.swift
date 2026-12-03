@@ -24,17 +24,40 @@ public struct LANImporter {
     }
 
     public func importRecord(_ item: LANRecord) throws -> LANReceipt {
+        try importRecord(item, insertOnly: false)
+    }
+
+    public func importMacCreation(_ item: LANRecord) throws -> LANReceipt {
+        guard item.record.isMacCreation else { throw LANSyncError.invalidTransfer }
+        return try importRecord(item, insertOnly: true)
+    }
+
+    public func macCreationIDs(after cursor: String?) throws -> [String] {
+        try repository.macCreationIDs(after: cursor, limit: LANWire.maxInventoryIDs)
+    }
+
+    public func macCreation(id: String) throws -> LANCreationResult {
+        guard let record = try repository.get(id), record.isMacCreation else { return .noLongerOffered }
+        do { return .record(try LANRecord.prepare(record, media: media)) }
+        catch let error as LANSyncError where error == .missingPhoto || error == .recordTooLarge { return .unavailable }
+    }
+
+    private func importRecord(_ item: LANRecord, insertOnly: Bool) throws -> LANReceipt {
         var record = item.record
         guard UUID(uuidString: record.id) != nil,
               (record.media != nil || item.photo == nil),
               (item.photo?.count ?? 0) <= LANWire.maxPhotoBytes else { throw LANSyncError.invalidTransfer }
+        record.syncWriter = .iPhone
         let directory = "lan-" + UUID().uuidString.lowercased()
         var replaced: LifeRecord?
         do {
             let result: LANReceipt = try repository.database.transaction {
                 let old = try repository.get(record.id, includeDeleted: true)
-                if let old, try LANWire.fingerprint(old) == LANWire.fingerprint(record),
-                   old.deletedAt != nil || (old.media.map(media.isAvailable) ?? true) { return .skipped }
+                if let old {
+                    if insertOnly || old.retainsSyncState(over: record) { return .skipped }
+                    if try LANWire.fingerprint(old) == LANWire.fingerprint(record),
+                       old.deletedAt != nil || (old.media.map(media.isAvailable) ?? true) { return .skipped }
+                }
                 if let source = record.media {
                     if let hash = source.originalSHA256, let existing = old?.media,
                        existing.originalSHA256 == hash, media.isAvailable(existing) {
@@ -51,7 +74,7 @@ public struct LANImporter {
                     }
                 }
                 record.revision = old?.revision ?? 0
-                record.dirty = true
+                record.dirty = insertOnly
                 try repository.save(record)
                 if old?.media != record.media { replaced = old }
                 return .imported

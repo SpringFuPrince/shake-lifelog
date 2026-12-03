@@ -1,5 +1,8 @@
 import SwiftUI
 import ShakeCore
+#if os(iOS)
+import UIKit
+#endif
 
 public enum WorkspaceUtility {
     case cloudSync, sync, agent
@@ -28,7 +31,7 @@ public struct ReliefDashboard: View {
 
     public init(store: ShakeStore, open: @escaping (LifeRecord) -> Void,
                 add: @escaping (ShakeCore.Category) -> Void, archive: @escaping () -> Void,
-                day: @escaping (String) -> Void, search: @escaping () -> Void,
+                day: @escaping (String) -> Void, search: @escaping () -> Void = {},
                 filter: @escaping (ShakeCore.Category) -> Void = { _ in },
                 utility: @escaping (WorkspaceUtility) -> Void = { _ in },
                 cloudSyncStatus: String = "", syncStatus: String = "", agentStatus: String = "") {
@@ -46,6 +49,9 @@ public struct ReliefDashboard: View {
     }
 
     @State private var footprintDay: Date?
+    @Environment(\.scenePhase) private var phase
+    @State private var memory: LifeMemory?
+    @State private var memoryRefresh = 0
 
     private var activeFootprintDay: Date? {
         guard let footprintDay, store.records.contains(where: {
@@ -77,11 +83,7 @@ public struct ReliefDashboard: View {
             #else
             ScrollView {
                 VStack(spacing: 19) {
-                    if let entry = store.records.first(where: { $0.media != nil }) {
-                        memoryCover(entry)
-                    } else {
-                        emptyHomeHeading
-                    }
+                    featuredMemory()
                     categoryBank
                     activity(selectedDay: selectedDay)
                     weightStrip
@@ -94,89 +96,70 @@ public struct ReliefDashboard: View {
             .scrollBounceBehavior(.basedOnSize, axes: .vertical)
             #endif
         }
+        .task(id: phase == .active ? memoryRefresh : nil, priority: .utility) {
+            guard phase == .active else { return }
+            let selected = await store.lifeMemory.prepare(records: store.records)
+            if !Task.isCancelled { memory = selected }
+        }
+        .onReceive(store.$records.dropFirst()) { _ in memoryRefresh &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in memoryRefresh &+= 1 }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            memoryRefresh &+= 1
+        }
+        #endif
         .accessibilityIdentifier("relief.console")
     }
 
-    private func memoryCover(_ entry: LifeRecord, height: CGFloat = 168) -> some View {
-        let cover = RoundedRectangle(cornerRadius: 21)
-        return Button { open(entry) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                #if os(macOS)
-                Text(entry.category.title + " · " + printed(entry.capturedAt, "M月d日"))
-                    .font(.subheadline.weight(.medium))
-                #else
-                Text("回忆 · " + printed(entry.capturedAt, "M月d日"))
-                    .font(.subheadline.weight(.medium))
-                #endif
-                Text(entry.displayTitle)
-                    .font((height > 200 ? Font.title : .title2).weight(.semibold))
-                    .lineLimit(2)
-            }
-            .foregroundStyle(.white)
-            .padding(height > 200 ? 23 : 16)
-            .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
-            .background {
-                RecordImage(store: store, record: entry, prefersPreview: true)
-                    .overlay {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0.25),
-                                .init(color: .black.opacity(0.86), location: 1)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+    @ViewBuilder private func featuredMemory() -> some View {
+        if let memory, memory.isForDay(), let entry = store.records.first(where: { $0.id == memory.record.id }),
+           entry.updatedAt == memory.record.updatedAt, entry.media == memory.record.media {
+            Button { open(entry) } label: {
+                memoryFrame {
+                    GeometryReader { geometry in
+                        let size = geometry.size
+                        let cover = memory.coverImage(for: size.width / max(1, size.height))
+                        Image(decorative: cover, scale: 1, orientation: .up)
+                            .resizable().scaledToFill()
+                            .frame(width: size.width, height: size.height)
+                            .clipped()
                     }
+                    .accessibilityHidden(true)
+                }
             }
-            .overlay {
-                cover.strokeBorder(
-                    LinearGradient(colors: [.black.opacity(0.8), .clear, Alloy.rim.opacity(0.36)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 6
-                )
-                .blur(radius: 3)
-                .allowsHitTesting(false)
+            .buttonStyle(KeyPress())
+            .accessibilityLabel("查看回忆照片")
+            .accessibilityHint("查看原始记录")
+            .accessibilityIdentifier("relief.memory")
+        } else {
+            memoryFrame {
+                Alloy.well.overlay {
+                    Image(systemName: "photo")
+                        .font(.system(size: 24, weight: .light))
+                        .foregroundStyle(Alloy.muted.opacity(0.55))
+                }
             }
-            .clipShape(cover)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("回忆相框")
+            .accessibilityIdentifier("relief.memory.placeholder")
+        }
+    }
+
+    private func memoryFrame<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        Group {
+            #if os(macOS)
+            content().frame(minHeight: 174, maxHeight: .infinity)
+            #else
+            content().aspectRatio(MemoryCoverComposition.aspectRatio, contentMode: .fit)
+            #endif
+        }
+            .clipShape(.rect(cornerRadius: 21))
             .padding(4)
             .relief(.rect(cornerRadius: 25), inset: true, depth: 6)
             .contentShape(.rect(cornerRadius: 25))
-        }
-        .buttonStyle(KeyPress())
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("relief.memory")
     }
 
     #if os(iOS)
-    private var emptyHomeHeading: some View {
-        HStack(spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 9) {
-                Text("记录")
-                    .font(.largeTitle.weight(.medium))
-                    .tracking(-0.8)
-                    .accessibilityAddTraits(.isHeader)
-                Text("\(store.records.count) 条")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(Alloy.muted)
-                    .accessibilityLabel("\(store.records.count) 条记录")
-                    .accessibilityIdentifier("relief.entryCount")
-            }
-            Spacer(minLength: 0)
-            Button(action: search) {
-                Label("搜索", systemImage: "magnifyingglass")
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 13)
-                    .frame(minHeight: 44)
-                    .relief(Capsule(), inset: true, depth: 2.7)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(KeyPress())
-            .accessibilityLabel("搜索记录")
-            .accessibilityIdentifier("relief.homeSearch")
-        }
-        .padding(.horizontal, 2)
-    }
-
     private var categoryBank: some View {
         CategoryBank(select: add)
     }
@@ -230,8 +213,8 @@ public struct ReliefDashboard: View {
 
     #endif
 
-    private func footprintRecords(for date: Date?) -> [LifeRecord] {
-        guard let date else { return Array(store.records.prefix(3)) }
+    private func footprintRecords(for date: Date?, recentLimit: Int = 3) -> [LifeRecord] {
+        guard let date else { return Array(store.records.prefix(recentLimit)) }
         let dayKey = reliefDay(date)
         return store.records.filter { $0.captureDay == dayKey }
     }
@@ -242,38 +225,31 @@ public struct ReliefDashboard: View {
         let gutter: CGFloat = 24
         let sideWidth = min(344, max(244, width * 0.33))
         let mainWidth = max(1, width - sideWidth - gutter)
-        let coverHeight = min(310, max(174, min(mainWidth * 0.43, height * 0.34)))
+        let utilityWidth = max(1, (mainWidth - 14) / 2)
+        let boardHeight = min(620, max(1, height - 16))
 
         return HStack(alignment: .top, spacing: gutter) {
             VStack(spacing: 15) {
-                if let entry = store.records.first(where: { $0.media != nil }) {
-                    memoryCover(entry, height: coverHeight)
-                } else {
-                    Label("暂无照片回忆", systemImage: "photo")
-                        .font(.subheadline)
-                        .foregroundStyle(Alloy.muted)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 152)
-                        .relief(.rect(cornerRadius: 25), inset: true, depth: 4)
-                }
-                breakdownPanel
+                featuredMemory()
+                breakdownPanel.fixedSize(horizontal: false, vertical: true)
                 activity(selectedDay: selectedDay)
                 HStack(spacing: 14) {
                     trendPanel
+                        .frame(width: utilityWidth)
                     connectionsPanel
-                        .frame(width: min(248, mainWidth * 0.46))
+                        .frame(width: utilityWidth)
                 }
             }
-            .frame(width: mainWidth)
+            .frame(width: mainWidth, height: boardHeight)
 
             VStack(spacing: 14) {
                 desktopSearch(width: min(288, width * 0.31))
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                weekPanel(now: now)
-                movementPanel(now: now)
+                weekPanel(now: now).fixedSize(horizontal: false, vertical: true)
+                movementPanel(now: now).fixedSize(horizontal: false, vertical: true)
                 footprintDetails(selectedDay: selectedDay)
             }
-            .frame(width: sideWidth)
+            .frame(width: sideWidth, height: boardHeight)
         }
         .frame(width: width)
     }
@@ -296,52 +272,48 @@ public struct ReliefDashboard: View {
 
     private func weekPanel(now: Date) -> some View {
         let calendar = reliefCalendar
-        let week = calendar.dateInterval(of: .weekOfYear, for: now)
-        let start = week?.start ?? calendar.startOfDay(for: now)
-        let dates = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
-        let entries = store.records.filter { week?.contains($0.capturedAt) == true && $0.capturedAt <= now }
+        let (dates, entries) = Self.weekSummary(store.records, through: now, calendar: calendar)
         let counts = Dictionary(grouping: entries, by: \.captureDay).mapValues(\.count)
         let maximum = max(1, counts.values.max() ?? 0)
 
-        return VStack(alignment: .leading, spacing: 11) {
-            HStack {
-                panelTitle("本周")
-                Spacer()
-                RoundKey(symbol: "arrow.up.right", title: "查看本周时间线", diameter: 30, symbolSize: 14, inset: true) {
-                    if let entry = entries.first { day(entry.captureDay) }
-                    else { archive() }
-                }
+        return HStack(spacing: 15) {
+            ZStack {
+                Circle().strokeBorder(Alloy.line, lineWidth: 4)
+                Circle()
+                    .trim(from: 0, to: CGFloat(counts.count) / 7)
+                    .stroke(Alloy.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text("\(counts.count)/7").font(.system(size: 16, weight: .semibold).monospacedDigit())
             }
+            .padding(2)
+            .frame(width: 59, height: 59)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("本周 \(counts.count) 天有记录")
 
-            HStack(spacing: 15) {
-                ZStack {
-                    Circle().strokeBorder(Alloy.line, lineWidth: 4)
-                    Circle()
-                        .trim(from: 0, to: CGFloat(counts.count) / 7)
-                        .stroke(Alloy.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                    Text("\(counts.count)/7").font(.system(size: 16, weight: .semibold).monospacedDigit())
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("本周 \(entries.count) 条记录")
+                        .font(.subheadline.weight(.medium).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 4)
+                    RoundKey(symbol: "arrow.up.right", title: "查看本周时间线", diameter: 27, symbolSize: 14, inset: true) {
+                        if let entry = entries.first { day(entry.captureDay) }
+                        else { archive() }
+                    }
                 }
-                .padding(2)
-                .frame(width: 59, height: 59)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("本周 \(counts.count) 天有记录")
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("\(entries.count) 条记录").font(.subheadline.weight(.medium).monospacedDigit())
-                    HStack(alignment: .bottom, spacing: 4) {
-                        ForEach(dates, id: \.self) { date in
-                            let count = counts[reliefDay(date), default: 0]
-                            VStack(spacing: 4) {
-                                Capsule().fill(count == 0 ? Alloy.line : Alloy.accent.opacity(0.68))
-                                    .frame(height: count == 0 ? 2 : 4 + 10 * CGFloat(count) / CGFloat(maximum))
-                                    .frame(height: 14, alignment: .bottom)
-                                Text(printed(date, "EEEEE")).font(.caption2).foregroundStyle(Alloy.muted)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(printed(date, "M月d日") + "，\(count) 条记录")
+                HStack(alignment: .bottom, spacing: 4) {
+                    ForEach(dates, id: \.self) { date in
+                        let count = counts[reliefDay(date, zone: calendar.timeZone), default: 0]
+                        VStack(spacing: 4) {
+                            Capsule().fill(count == 0 ? Alloy.line : Alloy.accent.opacity(0.68))
+                                .frame(height: count == 0 ? 2 : 4 + 10 * CGFloat(count) / CGFloat(maximum))
+                                .frame(height: 14, alignment: .bottom)
+                            Text(printed(date, "EEEEE")).font(.caption2).foregroundStyle(Alloy.muted)
                         }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(printed(date, "M月d日") + "，\(count) 条记录")
                     }
                 }
             }
@@ -349,6 +321,14 @@ public struct ReliefDashboard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .relief(.rect(cornerRadius: 23), depth: 5)
+    }
+
+    static func weekSummary(_ records: [LifeRecord], through now: Date, calendar: Calendar)
+        -> (dates: [Date], records: [LifeRecord]) {
+        let start = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? calendar.startOfDay(for: now)
+        let dates = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        let days = Set(dates.map { reliefDay($0, zone: calendar.timeZone) })
+        return (dates, records.filter { $0.capturedAt <= now && days.contains($0.captureDay) })
     }
 
     private func movementPanel(now: Date) -> some View {
@@ -394,27 +374,15 @@ public struct ReliefDashboard: View {
     }
 
     private func footprintDetails(selectedDay: Date?) -> some View {
-        let records = footprintRecords(for: selectedDay)
-        let rowHeight: CGFloat = 60
-        let title = selectedDay.map { printed($0, "M月d日") + "的记录" } ?? "最近记录"
+        let visibleCount = 4
+        let records = footprintRecords(for: selectedDay, recentLimit: visibleCount)
 
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                panelTitle(title)
-                Spacer(minLength: 6)
+            HStack(spacing: 8) {
                 if selectedDay != nil {
-                    Button {
+                    RoundKey(symbol: "xmark", title: "恢复最近记录", diameter: 28, symbolSize: 11) {
                         footprintDay = nil
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Alloy.muted)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(KeyPress())
-                    .help("恢复最近记录")
-                    .accessibilityLabel("恢复最近记录")
                 }
                 RoundKey(symbol: "arrow.up.right",
                          title: selectedDay == nil ? "查看全部记录" : "打开所选日期的时间线", diameter: 28, symbolSize: 14, inset: true) {
@@ -423,6 +391,7 @@ public struct ReliefDashboard: View {
                 }
                 .accessibilityIdentifier("relief.desktopFootprintArchive")
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.bottom, 7)
 
             GroovedRule()
@@ -431,13 +400,14 @@ public struct ReliefDashboard: View {
                     Text("暂无记录")
                         .font(.subheadline)
                         .foregroundStyle(Alloy.muted)
-                        .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .containerRelativeFrame(.vertical, count: visibleCount, spacing: 0)
                 } else {
                     LazyVStack(spacing: 0) {
                         ForEach(records) { record in
                             Button { open(record) } label: {
                                 ReliefRecordRow(store: store, record: record, showsTimestamp: true)
-                                    .frame(height: rowHeight)
+                                    .containerRelativeFrame(.vertical, count: visibleCount, spacing: 0)
                             }
                             .buttonStyle(KeyPress())
                             .accessibilityIdentifier("relief.desktopFootprintRecord." + record.id)
@@ -450,7 +420,6 @@ public struct ReliefDashboard: View {
             }
             .scrollIndicators(.never)
             .scrollBounceBehavior(.basedOnSize, axes: .vertical)
-            .frame(height: 3 * rowHeight)
             .id(selectedDay)
             .accessibilityIdentifier("relief.desktopFootprintRecords")
         }
@@ -490,31 +459,47 @@ public struct ReliefDashboard: View {
         .accessibilityLabel("分类记录数")
     }
 
+    private var utilityPanelHeight: CGFloat { 108 }
+
     private var trendPanel: some View {
         let values = weighIns
-        return HStack(spacing: 10) {
-            Label(latestWeight.map { $0 + " kg" } ?? "暂无体重记录", systemImage: ShakeCore.Category.weight.systemImage)
-                .font(.system(size: 17, weight: .medium).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .layoutPriority(1)
-            Spacer(minLength: 8)
-            if values.count > 1 {
-                WeightTrace(values: values)
-                    .frame(minWidth: 38, maxWidth: 113)
-                    .frame(height: 20)
+        return Button { filter(.weight) } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 9) {
+                    Image(systemName: ShakeCore.Category.weight.systemImage)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Alloy.muted)
+                    if let latestWeight {
+                        Text(latestWeight).font(.title2.weight(.semibold).monospacedDigit())
+                        Text("kg").font(.caption).foregroundStyle(Alloy.muted)
+                    } else {
+                        Text("暂无体重记录").font(.subheadline).foregroundStyle(Alloy.muted)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 25, height: 25)
+                        .relief(Circle(), inset: true, depth: 2.5)
+                }
+                if values.count > 1 {
+                    WeightTrace(values: values)
+                        .frame(height: 28)
+                }
             }
-            RoundKey(symbol: "arrow.up.right", title: "查看体重档案", diameter: 26, symbolSize: 14, inset: true) { filter(.weight) }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity)
+            .frame(height: utilityPanelHeight)
+            .relief(.rect(cornerRadius: 19), depth: 3)
+            .contentShape(.rect(cornerRadius: 19))
         }
-        .padding(.horizontal, 12)
-        .frame(height: 50)
-        .relief(.rect(cornerRadius: 17), depth: 4)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("体重趋势")
+        .buttonStyle(KeyPress())
+        .help("查看体重档案")
+        .accessibilityLabel("查看体重档案")
+        .accessibilityValue(latestWeight.map { "最近体重 \($0) 公斤" } ?? "暂无体重记录")
     }
 
     private var connectionsPanel: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             connectionRow(.cloudSync, title: "iCloud 同步", status: cloudSyncStatus,
                           symbol: "icloud")
             GroovedRule()
@@ -524,30 +509,29 @@ public struct ReliefDashboard: View {
             connectionRow(.agent, title: "本机 MCP", status: agentStatus,
                           symbol: "terminal")
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
+        .frame(height: utilityPanelHeight)
+        .relief(.rect(cornerRadius: 19), depth: 3)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("同步与接入")
     }
 
     private func connectionRow(_ destination: WorkspaceUtility, title: String, status: String, symbol: String) -> some View {
         Button { utility(destination) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).frame(width: 20).accessibilityHidden(true)
-                Text(title).font(.subheadline.weight(.medium))
-                Spacer(minLength: 2)
-                Text(status).font(.caption).foregroundStyle(Alloy.muted)
-                Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
+            HStack(spacing: 7) {
+                Image(systemName: symbol).frame(width: 17).foregroundStyle(Alloy.muted).accessibilityHidden(true)
+                Text(title).font(.subheadline.weight(.medium)).lineLimit(1).layoutPriority(1)
+                Spacer(minLength: 0)
+                Text(status).font(.caption).foregroundStyle(Alloy.muted).lineLimit(1).minimumScaleFactor(0.85)
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Alloy.muted).accessibilityHidden(true)
             }
-            .frame(minHeight: 25)
+            .frame(minHeight: 32)
             .contentShape(Rectangle())
         }
         .buttonStyle(KeyPress())
         .accessibilityIdentifier("relief.desktopConnection." + destination.id)
     }
 
-    private func panelTitle(_ title: String) -> some View {
-        Text(title).font(.system(size: 16, weight: .semibold)).accessibilityAddTraits(.isHeader)
-    }
     #endif
 
     private func activity(selectedDay: Date?) -> some View {

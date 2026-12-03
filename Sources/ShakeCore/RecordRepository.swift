@@ -21,7 +21,7 @@ public final class RecordRepository {
             timezone TEXT NOT NULL, payload_json TEXT NOT NULL, media_path TEXT,
             thumbnail_path TEXT, preview_path TEXT, media_sha256 TEXT,
             updated_at TEXT NOT NULL, deleted_at TEXT, revision INTEGER NOT NULL DEFAULT 0,
-            dirty INTEGER NOT NULL DEFAULT 1, source TEXT NOT NULL DEFAULT 'manual', restored_from TEXT
+            dirty INTEGER NOT NULL DEFAULT 1, source TEXT NOT NULL DEFAULT 'manual', restored_from TEXT, sync_writer TEXT
         );
         CREATE INDEX IF NOT EXISTS records_timeline ON records(deleted_at, captured_at DESC);
         CREATE INDEX IF NOT EXISTS records_revision ON records(revision);
@@ -34,6 +34,9 @@ public final class RecordRepository {
         }
         if !columns.contains("restored_from") {
             try database.execute("ALTER TABLE records ADD COLUMN restored_from TEXT")
+        }
+        if !columns.contains("sync_writer") {
+            try database.execute("ALTER TABLE records ADD COLUMN sync_writer TEXT")
         }
     }
 
@@ -65,22 +68,23 @@ public final class RecordRepository {
         return LifeRecord(id: id, category: category, capturedAt: capturedAt, timezone: timezone, payload: payload, media: media,
                           updatedAt: updatedAt, deletedAt: date(row["deleted_at"]?.text), revision: row["revision"]?.integer ?? 0,
                           dirty: (row["dirty"]?.integer ?? 0) == 1, source: RecordSource(rawValue: row["source"]?.text ?? "") ?? .manual,
-                          restoredFrom: date(row["restored_from"]?.text))
+                          restoredFrom: date(row["restored_from"]?.text),
+                          syncWriter: row["sync_writer"]?.text.flatMap(RecordSyncWriter.init(rawValue:)))
     }
 
     public func save(_ record: LifeRecord) throws {
         let payload = try JSONEncoder().encode(record.payload)
         guard let payloadString = String(data: payload, encoding: .utf8) else { throw ShakeError.invalidRecord }
         try database.execute("""
-        INSERT INTO records(id,category,captured_at,timezone,payload_json,media_path,thumbnail_path,preview_path,media_sha256,updated_at,deleted_at,revision,dirty,source,restored_from)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        INSERT INTO records(id,category,captured_at,timezone,payload_json,media_path,thumbnail_path,preview_path,media_sha256,updated_at,deleted_at,revision,dirty,source,restored_from,sync_writer)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET category=excluded.category,captured_at=excluded.captured_at,timezone=excluded.timezone,
         payload_json=excluded.payload_json,media_path=excluded.media_path,thumbnail_path=excluded.thumbnail_path,preview_path=excluded.preview_path,
-        media_sha256=excluded.media_sha256,updated_at=excluded.updated_at,deleted_at=excluded.deleted_at,revision=excluded.revision,dirty=excluded.dirty,source=excluded.source,restored_from=excluded.restored_from
+        media_sha256=excluded.media_sha256,updated_at=excluded.updated_at,deleted_at=excluded.deleted_at,revision=excluded.revision,dirty=excluded.dirty,source=excluded.source,restored_from=excluded.restored_from,sync_writer=excluded.sync_writer
         """, [
             .text(record.id), .text(record.category.rawValue), .text(string(record.capturedAt)!), .text(record.timezone), .text(payloadString),
             .string(record.media?.original), .string(record.media?.thumbnail), .string(record.media?.preview), .string(record.media?.originalSHA256),
-            .text(string(record.updatedAt)!), .string(string(record.deletedAt)), .integer(record.revision), .integer(record.dirty ? 1 : 0), .text(record.source.rawValue), .string(string(record.restoredFrom))
+            .text(string(record.updatedAt)!), .string(string(record.deletedAt)), .integer(record.revision), .integer(record.dirty ? 1 : 0), .text(record.source.rawValue), .string(string(record.restoredFrom)), .string(record.syncWriter?.rawValue)
         ])
     }
 
@@ -156,6 +160,7 @@ public final class RecordRepository {
             record.restoredFrom = nil
             record.updatedAt = now
             record.dirty = true
+            record.syncWriter = .iPhone
             try save(record)
         }
     }
@@ -169,6 +174,7 @@ public final class RecordRepository {
             record.restoredFrom = deletedAt
             record.updatedAt = now
             record.dirty = true
+            record.syncWriter = .iPhone
             try save(record)
         }
     }
@@ -187,38 +193,63 @@ public final class RecordRepository {
                 record.media = nil
                 record.updatedAt = now
                 record.dirty = true
+                record.syncWriter = .iPhone
                 try save(record)
             }
             return records
         }
     }
 
-    public func pendingChanges(limit: Int = 100) throws -> [LifeRecord] {
-        try database.query("SELECT * FROM records WHERE dirty=1 ORDER BY updated_at ASC LIMIT ?", [.integer(Int64(limit))]).map(decode)
+    private static let macCreations = "sync_writer='mac' AND source='manual' AND deleted_at IS NULL"
+
+    func macCreationIDs(after cursor: String?, limit: Int) throws -> [String] {
+        try database.query("SELECT id FROM records WHERE \(Self.macCreations) AND id > ? ORDER BY id LIMIT ?",
+                           [.text(cursor ?? ""), .integer(Int64(limit))]).compactMap { $0["id"]?.text }
+    }
+
+    public func pendingChanges(limit: Int = 100, on device: RecordSyncWriter = .iPhone) throws -> [LifeRecord] {
+        let roleFilter = device == .mac ? " AND \(Self.macCreations)" : ""
+        return try database.query("SELECT * FROM records WHERE dirty=1\(roleFilter) ORDER BY updated_at ASC LIMIT ?",
+                                  [.integer(Int64(limit))]).map(decode)
+    }
+
+    func claimPhoneWrites() throws {
+        try database.execute("UPDATE records SET sync_writer='iphone' WHERE dirty=1 AND sync_writer IS NOT 'iphone'")
     }
 
     public func markSynced(id: String, revision: Int64, matching updatedAt: Date? = nil) throws {
         if let updatedAt {
             try database.execute(
-                "UPDATE records SET revision=?,dirty=CASE WHEN updated_at=? THEN 0 ELSE dirty END WHERE id=?",
+                "UPDATE records SET revision=MAX(revision,?),dirty=CASE WHEN updated_at=? THEN 0 ELSE dirty END WHERE id=?",
                 [.integer(revision), .text(string(updatedAt)!), .text(id)]
             )
         } else {
-            try database.execute("UPDATE records SET dirty=0,revision=? WHERE id=? AND dirty=1", [.integer(revision), .text(id)])
+            try database.execute("UPDATE records SET dirty=0,revision=MAX(revision,?) WHERE id=? AND dirty=1", [.integer(revision), .text(id)])
         }
     }
 
-    public func applyRemote(_ incoming: LifeRecord) throws {
+    public func applyRemote(_ incoming: LifeRecord, on device: RecordSyncWriter = .iPhone) throws {
         try database.transaction {
-            if let local = try get(incoming.id, includeDeleted: true) {
-                if incoming.revision <= local.revision { return }
-                if local.deletedAt != nil, incoming.deletedAt == nil,
-                   !local.allowsRestore(incoming) {
-                    try preserveLocalChange(id: local.id, after: incoming.revision)
+            if var local = try get(incoming.id, includeDeleted: true) {
+                // Reconcile edits left pending at the deletion's revision by an earlier sync.
+                let sameRevisionDeletion = incoming.revision == local.revision && local.dirty &&
+                    local.deletedAt == nil && incoming.deletedAt != nil && !incoming.allowsRestore(local)
+                guard incoming.revision > local.revision || sameRevisionDeletion else { return }
+                if incoming.syncWriter == .mac {
+                    local.revision = incoming.revision
+                    if device == .iPhone && local.syncWriter != .mac {
+                        local.syncWriter = .iPhone
+                        local.dirty = true
+                    } else if device == .mac {
+                        local.dirty = false
+                    }
+                    try save(local)
                     return
                 }
-                if local.dirty, local.deletedAt == nil, incoming.allowsRestore(local) {
-                    try preserveLocalChange(id: local.id, after: incoming.revision)
+                if local.retainsSyncState(over: incoming) {
+                    local.revision = incoming.revision
+                    local.dirty = device == .iPhone
+                    try save(local)
                     return
                 }
             }
@@ -226,10 +257,6 @@ public final class RecordRepository {
             value.dirty = false
             try save(value)
         }
-    }
-
-    private func preserveLocalChange(id: String, after revision: Int64) throws {
-        try database.execute("UPDATE records SET revision=?,dirty=1 WHERE id=?", [.integer(revision), .text(id)])
     }
 
     public func applyCloudDeletion(id: String) throws {
@@ -251,6 +278,7 @@ public final class RecordRepository {
                 record.restoredFrom = nil
                 record.updatedAt = now
                 record.dirty = true
+                record.syncWriter = .iPhone
                 record.payload = RecordPayload()
                 record.media = nil
                 try save(record)

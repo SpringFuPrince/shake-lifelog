@@ -17,13 +17,16 @@ public struct TimelineView: View {
     @State private var jumpRequest = UUID()
     @State private var initialized = false
     @State private var showManual = false
-    @State private var showDeleted = false
     #if os(iOS)
+    @State private var showDeleted = false
     @State private var showCalendar = false
     @State private var calendarMonth = Date.now
     #endif
     @State private var keyword = ""
     @State private var dateRange: ClosedRange<Date>?
+    #if os(iOS)
+    @State private var selectedCategories: Set<ShakeCore.Category> = []
+    #endif
     @State private var choosingDates = false
     @State private var records: [LifeRecord] = []
     @State private var photos: [LifeRecord] = []
@@ -45,7 +48,12 @@ public struct TimelineView: View {
     }
     private var search: RecordSearch {
         let day = Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)
-        return RecordSearch(keyword: keyword, category: store.filter,
+        #if os(iOS)
+        let categories = selectedCategories
+        #else
+        let categories: Set<ShakeCore.Category> = store.filter.map { [$0] } ?? []
+        #endif
+        return RecordSearch(keyword: keyword, categories: categories,
                             from: dateRange?.lowerBound.formatted(day), through: dateRange?.upperBound.formatted(day))
     }
     @AppStorage("timeline.zoom") private var savedZoom = 0.0
@@ -145,8 +153,13 @@ public struct TimelineView: View {
                 filterBar
                 timeline
                 #else
-                if showCalendar { CalendarView(store: store, retryMedia: retryMedia, records: records, month: $calendarMonth) }
-                else { timeline }
+                phoneCategoryFilter
+                if showCalendar {
+                    CalendarView(store: store, retryMedia: retryMedia, records: records,
+                                 categoryFilter: search.categories, month: $calendarMonth)
+                } else {
+                    timeline
+                }
                 #endif
             }
             .background(Alloy.canvas.ignoresSafeArea())
@@ -183,8 +196,8 @@ public struct TimelineView: View {
                     choosingDates = false
                 }
             }
-            #endif
             .sheet(isPresented: $showDeleted) { RecentlyDeletedView(store: store) }
+            #endif
             .overlay(alignment: .bottom) { toast }
             .alert("提示", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
                 Button("好") { store.errorMessage = nil }
@@ -226,11 +239,27 @@ public struct TimelineView: View {
                 showManual = true
             }
             .accessibilityIdentifier("archive.addButton")
+            #if os(iOS)
             .contextMenu { Button("最近删除") { showDeleted = true } }
+            #endif
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
     }
+
+    #if os(iOS)
+    private var phoneCategoryFilter: some View {
+        CategoryBank(selection: selectedCategories, purpose: .filter, select: toggleCategory)
+            .padding(.horizontal, 20)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
+    }
+
+    private func toggleCategory(_ category: ShakeCore.Category) {
+        searching = false
+        if selectedCategories.remove(category) == nil { selectedCategories.insert(category) }
+    }
+    #endif
 
     private var jumpCalendar: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -250,9 +279,15 @@ public struct TimelineView: View {
                 Button("照片") { chooseMode(.photos) }
                 Button("月历") { chooseMode(.calendar) }
                 Button("筛选日期范围") { choosingDay = false; choosingDates = true }
-                Button("全部类别") { store.filter = nil; choosingDay = false }
+                Button("全部类别") { selectedCategories.removeAll(); choosingDay = false }
                 ForEach(ShakeCore.Category.allCases) { category in
-                    Button(category.title) { store.filter = category; choosingDay = false }
+                    Button {
+                        toggleCategory(category)
+                        choosingDay = false
+                    } label: {
+                        if selectedCategories.contains(category) { Label(category.title, systemImage: "checkmark") }
+                        else { Text(category.title) }
+                    }
                 }
             } label: {
                 Label("浏览选项", systemImage: "slider.horizontal.3").font(.subheadline)
@@ -288,9 +323,7 @@ public struct TimelineView: View {
     private func jump(to day: String) {
         targetDay = day
         if let date = parseDay(day) { jumpDate = date; jumpMonth = date }
-        keyword = ""
-        dateRange = nil
-        store.filter = nil
+        clearFilters()
         selectMode(.list)
         restoreID = nil
         loadDays()
@@ -416,7 +449,7 @@ public struct TimelineView: View {
         var groups = Dictionary(grouping: store.records.filter(query.matches), by: \.captureDay)
             .sorted { $0.key > $1.key }
             .map { DayGroup(id: $0.key, records: $0.value) }
-        if let targetDay, query.keyword.isEmpty, query.category == nil, dateRange == nil,
+        if let targetDay, !query.hasFilters,
            !groups.contains(where: { $0.id == targetDay }) {
             groups.append(DayGroup(id: targetDay, records: []))
             groups.sort { $0.id > $1.id }
@@ -514,8 +547,14 @@ public struct TimelineView: View {
         }
     }
 
-    private func detail(_ record: LifeRecord, in collection: [LifeRecord]) -> some View {
-        RecordDetailView(store: store, record: record, retryMedia: retryMedia, navigationRecords: collection)
+    private func detail(_ record: LifeRecord, in mode: BrowseMode) -> some View {
+        #if os(macOS)
+        let detail = RecordDetailView(store: store, record: record, retryMedia: retryMedia,
+                                      navigationRecords: mode == .photos ? photos : records)
+        #else
+        let detail = RecordDetailView(store: store, record: record, retryMedia: retryMedia)
+        #endif
+        return detail
             .onAppear { detailVisibility(true) }
             .onDisappear { detailVisibility(false) }
     }
@@ -529,14 +568,20 @@ public struct TimelineView: View {
                             .listRowBackground(Alloy.canvas)
                     }
                     ForEach(day.records) { record in
-                        NavigationLink { detail(record, in: records) } label: {
+                        NavigationLink { detail(record, in: .list) } label: {
+                            #if os(iOS)
+                            ReliefRecordRow(store: store, record: record, showsChevron: false)
+                            #else
                             ReliefRecordRow(store: store, record: record)
+                            #endif
                         }
                         .background { markPhoto(record.id) }
                         .id(record.id)
                         .accessibilityIdentifier("timeline.record.\(record.id)")
                         .listRowBackground(Alloy.well)
+                        #if os(iOS)
                         .swipeActions { Button("删除", role: .destructive) { store.report { try store.delete(record) } } }
+                        #endif
                     }
                 }
             }
@@ -562,7 +607,7 @@ public struct TimelineView: View {
                             TimelinePhotoLayout(columns: galleryColumns) {
                                 ForEach(records) { record in
                                     NavigationLink {
-                                        detail(record, in: photos)
+                                        detail(record, in: .photos)
                                     } label: {
                                         TimelineThumbnail(url: record.media.map { store.media.url(for: $0.thumbnail) })
                                     }
@@ -604,22 +649,32 @@ public struct TimelineView: View {
         return date.formatted(title)
     }
     @ViewBuilder private var emptyState: some View {
-        if !search.keyword.isEmpty || search.category != nil || dateRange != nil {
+        if search.hasFilters {
             ContentUnavailableView {
                 Label("没有符合条件的记录", systemImage: "magnifyingglass")
             } actions: {
-                Button("清除筛选") { keyword = ""; dateRange = nil; store.filter = nil }
+                ReliefActionButton("清除筛选", action: clearFilters)
             }
         } else {
             firstRecordPrompt
         }
+    }
+
+    private func clearFilters() {
+        keyword = ""
+        dateRange = nil
+        #if os(iOS)
+        selectedCategories.removeAll()
+        #else
+        store.filter = nil
+        #endif
     }
     private var firstRecordPrompt: some View {
         VStack(spacing: 16) {
             Spacer()
             Image(systemName: "rectangle.stack").font(.system(size: 36, weight: .light)).foregroundStyle(Alloy.muted)
             Text("还没有记录").font(.title2.weight(.semibold))
-            Button("手动记录") { showManual = true }.buttonStyle(.borderedProminent).tint(ShakeTheme.accent)
+            ReliefActionButton("手动记录", symbol: "square.and.pencil") { showManual = true }
             Spacer()
         }.padding()
     }
@@ -651,9 +706,9 @@ private struct TimelineDatePicker: View {
                 .onChange(of: start) { _, value in if end < value { end = value } }
             DatePicker("至", selection: $end, in: start..., displayedComponents: .date)
             HStack {
-                Button("所有日期") { apply(nil) }
+                ReliefActionButton("所有日期") { apply(nil) }
                 Spacer()
-                Button("应用") { apply(start...max(start, end)) }.buttonStyle(.borderedProminent)
+                ReliefActionButton("应用", symbol: "checkmark") { apply(start...max(start, end)) }
             }
         }.padding().frame(minWidth: 240)
     }
@@ -699,6 +754,14 @@ public struct RecordDetailView: View {
         let id = selectedID ?? initialRecord.id
         return store.records.first { $0.id == id } ?? initialRecord
     }
+    private var heading: String? {
+        #if os(iOS)
+        guard let note = record.payload.note?.trimmed, !note.isEmpty else { return nil }
+        return note
+        #else
+        return record.displayTitle
+        #endif
+    }
     private func neighbor(_ step: Int) -> LifeRecord? {
         let id = selectedID ?? initialRecord.id
         guard let index = navigationRecords.firstIndex(where: { $0.id == id }),
@@ -712,8 +775,10 @@ public struct RecordDetailView: View {
         initialRecord = record
     }
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
     @State private var editing = false
     @State private var confirmDelete = false
+    #endif
     public var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
@@ -727,14 +792,16 @@ public struct RecordDetailView: View {
                     RoundKey(symbol: "chevron.down", title: "下一条") { selectedID = neighbor(1)?.id }
                         .keyboardShortcut(.downArrow, modifiers: []).disabled(neighbor(1) == nil)
                 }
-                #endif
+                #else
                 RoundKey(symbol: "pencil", title: "编辑") { editing = true }
                 RoundKey(symbol: "trash", title: "删除") { confirmDelete = true }
+                #endif
             }
             .padding(.vertical, 10)
             .pageWidth(670)
 
             ScrollView {
+                let heading = self.heading
                 VStack(alignment: .leading, spacing: 18) {
                     HStack {
                         Label(record.category.title, systemImage: record.category.systemImage)
@@ -746,9 +813,11 @@ public struct RecordDetailView: View {
                         Text(record.capturedAt.formatted(ShakeTheme.dateTime(in: record.captureTimeZone)))
                             .font(.caption.monospacedDigit()).foregroundStyle(Alloy.muted)
                     }
-                    Text(record.displayTitle).font(.largeTitle.weight(.medium))
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("storyTitle")
+                    if let heading {
+                        Text(heading).font(.largeTitle.weight(.medium))
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("storyTitle")
+                    }
                     if let media = record.media {
                         if let data = (try? store.media.data(media.original)) ?? (try? store.media.data(media.preview)) ?? (try? store.media.data(media.thumbnail)) {
                             RecordPhoto(data: data, contentMode: .fit)
@@ -769,7 +838,7 @@ public struct RecordDetailView: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 12) {
-                        RecordDetailFields(record: record)
+                        RecordDetailFields(record: record, heading: heading)
                         if let location = record.payload.captureLocation {
                             RecordPlaceLabel(location: location)
                         }
@@ -787,7 +856,6 @@ public struct RecordDetailView: View {
         .background(Alloy.canvas.ignoresSafeArea())
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
-        #endif
         .confirmationDialog("删除后会移入最近删除，保留 30 天", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除记录", role: .destructive) { store.report { try store.delete(record) }; dismiss() }
         }
@@ -799,6 +867,11 @@ public struct RecordDetailView: View {
                 try store.update(current.id, draft: draft)
             }.recordSheetSize()
         }
+        #else
+        .onChange(of: store.records.contains(where: { $0.id == (selectedID ?? initialRecord.id) })) { _, visible in
+            if !visible { dismiss() }
+        }
+        #endif
     }
 }
 
@@ -851,9 +924,15 @@ private struct RecordPlaceLabel: View {
 
 private struct RecordDetailFields: View {
     let record: LifeRecord
+    let heading: String?
 
     var body: some View {
         let payload = record.payload
+        #if os(iOS)
+        if let title = payload.title?.trimmed, !title.isEmpty, title != heading {
+            Text(title).font(.headline)
+        }
+        #endif
         switch record.category {
         case .food:
             if let meal = payload.meal { LabeledContent("餐次", value: meal.title) }
@@ -892,11 +971,11 @@ private struct RecordDetailFields: View {
             EmptyView()
         }
 
-        if let content = payload.content, !content.isEmpty, content.trimmed != record.displayTitle { Text(content) }
+        if let content = payload.content, !content.isEmpty, content.trimmed != heading { Text(content) }
         if let activity = payload.activity, !activity.isEmpty, record.category != .sport {
             LabeledContent("运动类型", value: activity)
         }
-        if let note = payload.note, !note.isEmpty, note.trimmed != record.displayTitle {
+        if let note = payload.note, !note.trimmed.isEmpty, note.trimmed != heading {
             VStack(alignment: .leading, spacing: 4) {
                 Text("备注").font(.caption).foregroundStyle(.secondary)
                 Text(note)
@@ -905,95 +984,43 @@ private struct RecordDetailFields: View {
     }
 }
 
+#if os(iOS)
 public struct RecentlyDeletedView: View {
     @ObservedObject var store: ShakeStore
-    @Environment(\.dismiss) private var dismiss
-    public init(store: ShakeStore) { self.store = store }
-    public var body: some View {
-        sheetContent.onAppear { store.purgeExpired() }
-    }
 
-    private var sheetContent: some View {
-        #if os(macOS)
-        ReliefSheet(title: "最近删除") {
+    public init(store: ShakeStore) { self.store = store }
+
+    public var body: some View {
+        ReliefSettingsPage("最近删除", backTitle: "完成") {
             if store.deletedRecords.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 23, weight: .medium))
-                        .frame(width: 56, height: 56)
-                        .relief(Circle(), inset: true, depth: 3)
-                        .accessibilityHidden(true)
-                    Text("最近删除为空").font(.headline)
-                    Text("删除的记录会在这里保留 30 天")
-                        .font(.subheadline)
-                        .foregroundStyle(Alloy.muted)
+                ReliefSettingsGroup("最近删除为空") {
+                    Text("删除的记录会在这里保留 30 天").foregroundStyle(Alloy.muted)
                 }
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(store.deletedRecords) { record in
-                            if record.id != store.deletedRecords.first?.id { GroovedRule() }
-                            HStack(spacing: 12) {
-                                Image(systemName: record.category.systemImage)
-                                    .frame(width: 26)
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(record.displayTitle).font(.subheadline.weight(.medium)).lineLimit(1)
-                                    if let deletedAt = record.deletedAt {
-                                        Text("删除于 " + deletedAt.formatted(ShakeTheme.dateTime()))
-                                            .font(.caption)
-                                            .foregroundStyle(Alloy.muted)
-                                    }
-                                }
-                                Spacer(minLength: 8)
-                                ChoiceKey(title: "恢复", selected: false) {
-                                    store.report { try store.restore(record) }
-                                }
-                                .frame(width: 62)
-                            }
-                            .frame(minHeight: 57)
-                        }
-                    }
-                    .padding(14)
-                    .relief(.rect(cornerRadius: 19), inset: true, depth: 3)
-                    .padding(16)
-                }
-                .scrollIndicators(.never)
-            }
-        } actions: {
-            ActionKey(title: "完成", symbol: "checkmark") { dismiss() }
-                .frame(width: 96)
-                .keyboardShortcut(.cancelAction)
-        }
-        .frame(width: 430, height: 390)
-        #else
-        NavigationStack {
-            Group {
-                if store.deletedRecords.isEmpty { ContentUnavailableView("最近删除为空", systemImage: "trash", description: Text("删除的记录会在这里保留 30 天")) }
-                else {
-                    List(store.deletedRecords) { record in
-                        HStack {
-                            Image(systemName: record.category.systemImage).foregroundStyle(record.category.color)
-                            VStack(alignment: .leading) {
+                ReliefSettingsGroup {
+                    ForEach(store.deletedRecords) { record in
+                        if record.id != store.deletedRecords.first?.id { GroovedRule() }
+                        HStack(spacing: 12) {
+                            Image(systemName: record.category.systemImage).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(record.summary)
                                 if let deletedAt = record.deletedAt {
-                                    Text("删除于 \(deletedAt.formatted(ShakeTheme.dateTime()))")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    Text("删除于 " + deletedAt.formatted(ShakeTheme.dateTime()))
+                                        .font(.caption).foregroundStyle(Alloy.muted)
                                 }
                             }
                             Spacer()
-                            Button("恢复") { store.report { try store.restore(record) } }
-                        }.listRowBackground(ShakeTheme.paper)
+                            ReliefActionButton("恢复") { store.report { try store.restore(record) } }
+                        }
                     }
-                    .scrollContentBackground(.hidden)
                 }
-            }.background(ShakeTheme.paper.ignoresSafeArea())
-                .navigationTitle("最近删除").toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } } }
+            }
         }
         .recordSheetSize()
-        #endif
+        .onAppear { store.purgeExpired() }
     }
 }
+#endif
 
 extension View {
     @ViewBuilder func recordSheetSize() -> some View {

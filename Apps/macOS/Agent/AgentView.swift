@@ -6,7 +6,6 @@ import ShakeUI
 struct AgentView: View {
     @ObservedObject var store: ShakeStore
     @ObservedObject var server: MCPServer
-    @State private var logs: [AccessLog] = []
     @State private var error: String?
     @State private var login = SMAppService.mainApp.status == .enabled
 
@@ -29,12 +28,12 @@ struct AgentView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .relief(.rect(cornerRadius: 11), inset: true, depth: 2.5)
                     HStack {
-                        Button(server.status == .running ? "停止服务" : "启动服务") {
+                        ReliefActionButton(server.status == .running ? "停止服务" : "启动服务",
+                                           symbol: server.status == .running ? "stop" : "play",
+                                           busy: server.status == .starting) {
                             if server.status == .running { server.stop() } else { server.start() }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(server.status == .starting)
-                        Button("复制端点") { copy(MCPServer.endpoint) }
+                        ReliefActionButton("复制端点", symbol: "document.on.document") { copy(MCPServer.endpoint) }
                     }
                     Divider()
                     Toggle("登录时启动拾刻", isOn: $login).onChange(of: login) { _, enabled in
@@ -53,34 +52,35 @@ struct AgentView: View {
                         .font(.subheadline).foregroundStyle(Alloy.muted)
                     Text("codex mcp add shake --url " + MCPServer.endpoint)
                         .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                    Button("安装或更新 shake-life-log Skill") { perform { try installSkill() } }
+                    ReliefActionButton("安装或更新 shake-life-log Skill") { perform { try installSkill() } }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(17)
                 .relief(.rect(cornerRadius: 22), depth: 4)
 
-                VStack(alignment: .leading, spacing: 11) {
-                    Text("访问日志").font(.headline)
-                    if logs.isEmpty { Text("暂无工具调用").foregroundStyle(Alloy.muted) }
-                    ForEach(logs) { log in
-                        Divider()
-                        LabeledContent(log.toolName) {
-                            Text("\(log.resultCount) 条 · \(log.createdAt.formatted(ShakeTheme.dateTime()))")
-                                .foregroundStyle(Alloy.muted)
-                        }
+                NavigationLink {
+                    AgentAccessLogView(repository: store.repository, server: server)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(Alloy.muted).accessibilityHidden(true)
+                        Text("访问日志").font(.subheadline.weight(.medium))
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                            .foregroundStyle(Alloy.muted).accessibilityHidden(true)
                     }
+                    .padding(.horizontal, 17)
+                    .frame(minHeight: 54)
+                    .contentShape(Rectangle())
+                    .relief(.rect(cornerRadius: 18), depth: 3)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(17)
-                .relief(.rect(cornerRadius: 22), depth: 4)
+                .buttonStyle(KeyPress())
+                .accessibilityIdentifier("agent.accessLogs")
             }
             .frame(maxWidth: 660)
             .padding(25)
             .frame(maxWidth: .infinity)
         }
         .background(Alloy.canvas)
-        .onAppear(perform: refresh)
-        .onChange(of: server.logRevision) { _, _ in refresh() }
         .alert("Agent", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
         } message: { Text(error ?? "") }
@@ -91,14 +91,8 @@ struct AgentView: View {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    private func refresh() {
-        do {
-            logs = try store.repository.accessLogs(limit: 30)
-        } catch { self.error = error.localizedDescription }
-    }
-
     private func perform(_ action: () throws -> Void) {
-        do { try action(); refresh() }
+        do { try action() }
         catch { self.error = error.localizedDescription }
     }
 
@@ -118,5 +112,78 @@ struct AgentView: View {
         } else {
             try files.copyItem(at: source, to: destination)
         }
+    }
+}
+
+private struct AgentAccessLogView: View {
+    let repository: RecordRepository
+    @ObservedObject var server: MCPServer
+    @State private var logs: Result<[AccessLog], Error>?
+
+    var body: some View {
+        ReliefSettingsPage("访问日志") {
+            if let logs {
+                switch logs {
+                case .success(let entries):
+                    if entries.isEmpty {
+                        ReliefSettingsGroup {
+                            Text("暂无工具调用").foregroundStyle(Alloy.muted)
+                        }
+                    } else {
+                        logGroups(entries)
+                    }
+                case .failure(let error):
+                    ReliefSettingsGroup {
+                        Text("无法读取访问日志").font(.headline)
+                        Text(error.localizedDescription).foregroundStyle(Alloy.muted)
+                    }
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
+        .task(id: server.logRevision) {
+            logs = Result { try repository.accessLogs(limit: 30) }
+        }
+    }
+
+    private func logGroups(_ entries: [AccessLog]) -> some View {
+        let calendar = Calendar.autoupdatingCurrent
+        let newestFirst = entries.sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
+        let groups = Dictionary(grouping: newestFirst) { calendar.startOfDay(for: $0.createdAt) }
+
+        return ForEach(groups.keys.sorted(by: >), id: \.self) { day in
+            let dailyLogs = groups[day, default: []]
+            VStack(alignment: .leading, spacing: 7) {
+                Text(dayTitle(day, calendar: calendar))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Alloy.muted)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.leading, 2)
+                VStack(spacing: 0) {
+                    ForEach(dailyLogs) { log in
+                        if log.id != dailyLogs.first?.id { Divider() }
+                        HStack(alignment: .firstTextBaseline, spacing: 14) {
+                            Text(log.createdAt.formatted(ShakeTheme.clock(in: calendar.timeZone)))
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(Alloy.muted)
+                            Text(log.toolName).font(.system(.subheadline, design: .monospaced))
+                            Spacer(minLength: 10)
+                            Text("\(log.resultCount) 条").font(.caption.monospacedDigit()).foregroundStyle(Alloy.muted)
+                        }
+                        .padding(.vertical, 12)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 2)
+                .relief(.rect(cornerRadius: 16), depth: 2.5)
+            }
+        }
+    }
+
+    private func dayTitle(_ day: Date, calendar: Calendar) -> String {
+        if calendar.isDateInToday(day) { return "今天" }
+        if calendar.isDateInYesterday(day) { return "昨天" }
+        return day.formatted(Date.FormatStyle(locale: ShakeTheme.locale, timeZone: calendar.timeZone).year().month(.wide).day())
     }
 }

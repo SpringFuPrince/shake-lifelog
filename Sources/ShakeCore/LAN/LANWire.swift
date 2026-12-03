@@ -26,6 +26,31 @@ public enum LANReceipt: String, Codable, Sendable {
     case imported, skipped, rejected, needsPhoto
 }
 
+public enum LANSyncSignal: Codable, Sendable {
+    case poll
+    case completed(request: UUID?, failedRecords: Int)
+}
+
+public enum LANCreationRequest: Codable, Sendable {
+    case list(after: String?)
+    case record(id: String)
+
+    fileprivate func validate() throws {
+        switch self {
+        case .list(let cursor):
+            if let cursor, UUID(uuidString: cursor) == nil { throw LANSyncError.invalidTransfer }
+        case .record(let id):
+            guard UUID(uuidString: id) != nil else { throw LANSyncError.invalidTransfer }
+        }
+    }
+}
+
+public enum LANCreationResult: Codable, Sendable {
+    case record(LANRecord)
+    case noLongerOffered
+    case unavailable
+}
+
 public enum LANWire {
     public static let maxPhotoBytes = 20 * 1_024 * 1_024
     public static let maxFrameBytes = 28 * 1_024 * 1_024
@@ -36,6 +61,72 @@ public enum LANWire {
     private static let receiptContext = Data("shake-lan-v3/receipt".utf8)
     private static let inventoryContext = Data("shake-lan-v3/inventory".utf8)
     private static let missingContext = Data("shake-lan-v3/missing".utf8)
+    private static let syncSignalContext = Data("shake-lan-v3/sync-signal".utf8)
+    private static let syncReplyContext = Data("shake-lan-v3/sync-reply".utf8)
+    private static let creationRequestContext = Data("shake-lan-v3/creation-request".utf8)
+    private static let creationListContext = Data("shake-lan-v3/creation-list".utf8)
+    private static let creationRecordContext = Data("shake-lan-v3/creation-record".utf8)
+
+    static func sealCreationRequest(_ request: LANCreationRequest, pairing: LANPairing) throws -> Data {
+        try request.validate()
+        return try seal(ShakeCoding.encoder.encode(request), pairing: pairing, context: creationRequestContext)
+    }
+
+    public static func openCreationRequest(_ bytes: Data, pairing: LANPairing) throws -> LANCreationRequest {
+        guard bytes.count <= maxReceiptBytes else { throw LANSyncError.invalidTransfer }
+        let data = try open(bytes, pairing: pairing, context: creationRequestContext)
+        let request = try ShakeCoding.decoder.decode(LANCreationRequest.self, from: data)
+        try request.validate()
+        return request
+    }
+
+    public static func sealCreationIDs(_ ids: [String], request: Data, pairing: LANPairing) throws -> Data {
+        try validateIDs(ids, allowEmpty: true)
+        return try seal(ShakeCoding.encoder.encode(ids), pairing: pairing,
+                        context: creationListContext + Data(SHA256.hash(data: request)))
+    }
+
+    static func openCreationIDs(_ bytes: Data, request: Data, after cursor: String?, pairing: LANPairing) throws -> [String] {
+        let data = try open(bytes, pairing: pairing, context: creationListContext + Data(SHA256.hash(data: request)))
+        let ids = try ShakeCoding.decoder.decode([String].self, from: data)
+        try validateIDs(ids, allowEmpty: true)
+        guard ids == ids.sorted(), ids.first.map({ $0 > (cursor ?? "") }) ?? true else { throw LANSyncError.invalidTransfer }
+        return ids
+    }
+
+    public static func sealCreationRecord(_ result: LANCreationResult, request: Data, pairing: LANPairing) throws -> Data {
+        let encoder = recordEncoder()
+        var payload = try encoder.encode(result)
+        if payload.count + 28 > maxFrameBytes {
+            payload = try encoder.encode(LANCreationResult.unavailable)
+        }
+        return try seal(payload, pairing: pairing, context: creationRecordContext + Data(SHA256.hash(data: request)))
+    }
+
+    static func openCreationRecord(_ bytes: Data, request: Data, pairing: LANPairing) throws -> LANCreationResult {
+        let data = try open(bytes, pairing: pairing, context: creationRecordContext + Data(SHA256.hash(data: request)))
+        return try recordDecoder().decode(LANCreationResult.self, from: data)
+    }
+
+    static func sealSyncSignal(_ signal: LANSyncSignal, pairing: LANPairing) throws -> Data {
+        try seal(ShakeCoding.encoder.encode(signal), pairing: pairing, context: syncSignalContext)
+    }
+
+    public static func openSyncSignal(_ bytes: Data, pairing: LANPairing) throws -> LANSyncSignal {
+        guard bytes.count <= maxReceiptBytes else { throw LANSyncError.invalidTransfer }
+        let data = try open(bytes, pairing: pairing, context: syncSignalContext)
+        return try ShakeCoding.decoder.decode(LANSyncSignal.self, from: data)
+    }
+
+    public static func sealSyncReply(_ pending: UUID?, request: Data, pairing: LANPairing) throws -> Data {
+        try seal(ShakeCoding.encoder.encode(pending), pairing: pairing,
+                 context: syncReplyContext + Data(SHA256.hash(data: request)))
+    }
+
+    static func openSyncReply(_ bytes: Data, request: Data, pairing: LANPairing) throws -> UUID? {
+        let data = try open(bytes, pairing: pairing, context: syncReplyContext + Data(SHA256.hash(data: request)))
+        return try ShakeCoding.decoder.decode(UUID?.self, from: data)
+    }
 
     // A fresh challenge binds each mutation to the live TCP connection.
     public static func challenge() -> Data {
@@ -62,6 +153,7 @@ public enum LANWire {
         var value = record
         value.revision = 0
         value.dirty = false
+        value.syncWriter = nil
         if let refs = value.media {
             value.media = MediaRefs(original: "", thumbnail: "", preview: "", originalSHA256: refs.originalSHA256)
         }
@@ -139,9 +231,13 @@ public enum LANWire {
     public static func openRequest(_ bytes: Data, pairing: LANPairing) throws -> LANRecord {
         guard bytes.count <= maxFrameBytes else { throw LANSyncError.recordTooLarge }
         let plaintext = try open(bytes, pairing: pairing, context: requestContext)
+        return try recordDecoder().decode(LANRecord.self, from: plaintext)
+    }
+
+    private static func recordDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { try Date(timeIntervalSince1970: Double($0.singleValueContainer().decode(Int64.self)) / 1_000) }
-        return try decoder.decode(LANRecord.self, from: plaintext)
+        return decoder
     }
 
     public static func sealReceipt(_ receipt: LANReceipt, request: Data, pairing: LANPairing) throws -> Data {

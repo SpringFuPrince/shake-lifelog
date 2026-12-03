@@ -1,6 +1,6 @@
 <h1 align="center">拾刻 · Shake</h1>
 
-![拾刻封面：应用图标、拾刻标题和展示记录足迹的 iPhone 首页](docs/assets/hero.jpg)
+![拾刻 v2.0 封面，展示 iPhone 和 Mac 首页的咖啡馆回忆](docs/assets/hero.jpg)
 
 <p align="center">
   <a href="#界面预览">界面预览</a> ·
@@ -13,38 +13,46 @@
 
 拾刻是面向 iPhone 和 Mac 的本地优先生活记录工具。拍下一餐、手动记一次体重，或存下一条学到的知识，之后可以按关键词、日期和类别回看。如果你平时用 Codex 等个人 Agent，也可以在 Mac 上按需开放只读访问，让它根据你选定的记录做回顾。
 
+## v2.0 更新
+
+- iPhone 首页从本机历史照片中每天选出一张回忆。记录足迹、体重趋势和最近记录可以在同一页查看。
+- Mac 首页增加每周运动统计和记录足迹。「档案」可在列表与照片网格间切换，也可通过日历跳到指定日期。详情可用方向键连续查看。
+- iPhone 和 Mac 支持局域网双向同步。Mac 手动新增的图文记录也可以回到 iPhone，记录编辑、删除和恢复在 iPhone 上操作。
+
 ## 界面预览
 
-以下为 iPhone 模拟器和 Mac 上运行的拾刻，使用独立测试库中的合成记录。iPhone 首页的「记录足迹」展示近 12 周的示例活动。
+以下截图来自运行中的 iPhone 模拟器和 Mac 应用。示例记录配有咖啡馆的鲜花、冰拿铁、露台早餐和越南菜的实拍照片。
 
 <p align="center">
-  <img src="docs/assets/iphone.jpg" alt="iPhone 模拟器中的拾刻首页看板，显示快捷记录、活动热力图和合成记录列表" width="235">
-  <img src="docs/assets/mac.jpg" alt="Mac 上的拾刻工作区，显示分类筛选与合成照片记录的时间线" width="640">
+  <img src="docs/assets/iphone.jpg" alt="iPhone 首页展示咖啡馆回忆、记录足迹和近期记录" width="235">
+  <img src="docs/assets/mac.jpg" alt="Mac 首页展示运动统计、记录足迹和近期生活照片" width="640">
 </p>
+
+照片按 [Unsplash License](https://unsplash.com/license) 使用。摄影者为 [Margo Evardson（咖啡馆）](https://unsplash.com/photos/flowers-coffee-and-pastry-on-a-rustic-wooden-table-xCkONKfffuU)、[Mayur（冰拿铁）](https://unsplash.com/photos/clear-drinking-glass-with-ice-and-white-liquid-QxfXv6v22lA)、[Pete Walls（早餐）](https://unsplash.com/photos/croissant-and-coffee-served-outdoors-by-water-IG-9Pvs353c)和 [Toan Le（午餐）](https://unsplash.com/photos/a-table-filled-with-various-vietnamese-dishes-and-ingredients-BsxAy9ukdNA)。
 
 ## 使用方法
 
-### iPhone 记录，Mac 回看
+### iPhone 管理记录，Mac 新建与回看
 
 - **记录**：在 iPhone 的「拍摄」页拍照后可直接保存，也可以调整建议类别。从首页手动新增可只记一句话。从日历可按日补记，从相册选图时可采用照片中可读取的拍摄时间。常用类别包括饮食、体重、心情、知识和运动。
-- **回看**：在列表、照片或日历视图按关键词、日期和类别查找记录，打开详情查看照片与字段，也可以编辑、删除或从「最近删除」恢复。iPhone 点首页有记录的圆点可在下方查看当天的记录，点空白圆点恢复最近记录。从列表右上角可进入对应日期的连续时间线。Mac 详情中可按上下方向键连续查阅。
+- **回看**：iPhone 时间线可从日期按钮里的「浏览选项」切换列表、照片和月历。Mac 档案可用触控板捏合或按住 `⌘` 滚动切换到照片网格。两端都支持按关键词、日期和类别查找记录。iPhone 可以编辑、删除和从「最近删除」恢复记录。点首页有记录的圆点可查看当天记录，点空白圆点可回到最近记录。
 - **存储**：两端先写入各自的本机 SQLite，照片单独存放。照片文件会清理位置元数据，记录中单独保存的拍摄地点会随备份和同步转移。
 
 ### 局域网同步
 
 1. 将 iPhone 和 Mac 连到同一 Wi-Fi。
-2. 在 Mac 打开侧栏「同步」，点击「开启接收」。
-3. 在 iPhone 打开「我的 → 局域网同步」，扫描 Mac 上的二维码完成配对。
+2. 在 Mac 打开侧栏「同步」，选择「配对 iPhone」显示二维码。
+3. 在 iPhone 打开「我的」，在局域网同步卡片选择「配对 Mac」，扫描二维码。
 
-配对后，两台设备连同一 Wi-Fi、Mac 打开拾刻且 iPhone 拾刻在前台时，会自动对齐记录与照片。iPhone 上的新增、修改、删除和恢复会反映到 Mac；相同 ID 的记录以 iPhone 为准。Mac 单独创建的记录会保留。
+配对后，两台设备连同一 Wi-Fi、Mac 打开拾刻且 iPhone 拾刻在前台时，会自动同步记录和照片。也可以在 iPhone 的「我的」或 Mac 的「同步」中点击「立即同步」。iPhone 的新增、编辑、删除和恢复会同步到 Mac，Mac 手动新增的记录和照片会同步到 iPhone。相同 ID 的记录以 iPhone 为准，包括已删除记录。请将两台设备都更新到 v2.0 后使用双向同步。
 
 ### CloudKit 同步
 
-使用按下文签名的 CloudKit 构建，并在 iPhone 和 Mac 登录同一 Apple 账户。到「我的」或「设置」里的「iCloud 同步」确认账户并启用。拾刻将记录和照片同步到该账户的 CloudKit 私有数据库。
+使用按下文签名的 CloudKit 构建，并在 iPhone 和 Mac 登录同一 Apple 账户。在 iPhone 的「我的」或 Mac 的「同步」中启用 iCloud 同步并确认账户。Mac 只上传手动新增的记录和照片，已有记录以 iPhone 同步的状态为准。启用后也可在同一页面点击「立即同步」。
 
 ### 导出备份
 
-在 iPhone 的「我的」或 Mac 的「设置」选择「导出备份」。保存的 ZIP 包含当前未删除记录的清单和本机已有的关联照片文件。选择「从备份恢复」可预览记录数、重复项和照片文件不完整的记录数，再合并到当前资料库。合并会跳过已有 ID，包括在最近删除中的记录。
+在 iPhone 的「我的」或 Mac 的「设置」选择「导出备份」。保存的 ZIP 包含当前未删除记录的清单和本机已有的关联照片文件。在 iPhone 选择「从备份恢复」可先预览，再合并到当前资料库。合并会跳过已有 ID，包括在最近删除中的记录。
 
 ### 本机 MCP
 

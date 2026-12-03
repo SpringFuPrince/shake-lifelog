@@ -7,6 +7,112 @@ import XCTest
 
 final class LANReceiverTests: XCTestCase {
     @MainActor
+    func testMacCreationAndPhotoTransferOnceAndPhoneOwnsLaterChanges() async throws {
+        let address: String
+        do { address = try LANReceiver.localAddress() }
+        catch { throw XCTSkip("The host needs a private IPv4 address") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let mac = try ShakeStore(root: root.appendingPathComponent("Mac"))
+        let phone = try ShakeStore(root: root.appendingPathComponent("iPhone"))
+        let receiver = LANReceiver(port: 0)
+        defer {
+            receiver.stop()
+            try? FileManager.default.removeItem(at: root)
+        }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ShakeIOSUITests/Fixtures/checkerboard.png")
+        var draft = RecordDraft(category: .sport, hasPhoto: true)
+        draft.payload.activity = "Mac creation"
+        try await mac.save(draft, photo: Data(contentsOf: fixture))
+        let created = try XCTUnwrap(mac.records.first)
+        XCTAssertEqual(created.syncWriter, .mac)
+        let legacy = LifeRecord(category: .daily, payload: RecordPayload(note: "old Mac record"))
+        try mac.repository.save(legacy)
+        let shared = LifeRecord(category: .daily, payload: RecordPayload(note: "existing"), syncWriter: .mac)
+        try mac.repository.save(shared)
+        try phone.repository.save(shared)
+        try phone.repository.softDelete(shared.id)
+
+        receiver.start(importer: LANImporter(repository: mac.repository, media: mac.media), address: address) {}
+        for _ in 0..<80 where receiver.isStarting { try await Task.sleep(for: .milliseconds(25)) }
+        let pairing = try XCTUnwrap(receiver.pairing)
+        let initial = try await LANConnection.pullMacCreations(repository: phone.repository, media: phone.media, pairing: pairing)
+        XCTAssertEqual(initial.imported, 1)
+        XCTAssertNil(try phone.repository.get(legacy.id, includeDeleted: true))
+        XCTAssertNil(try phone.repository.get(shared.id))
+        let refs = try XCTUnwrap(try phone.repository.get(created.id)?.media)
+        XCTAssertTrue(phone.media.isAvailable(refs))
+        XCTAssertEqual(try phone.media.data(refs.original), try mac.media.data(XCTUnwrap(created.media).original))
+        let repeated = try await LANConnection.pullMacCreations(repository: phone.repository, media: phone.media, pairing: pairing)
+        XCTAssertEqual(repeated.imported, 0)
+        XCTAssertEqual(repeated.skipped, 2)
+
+        var edited = try XCTUnwrap(try phone.repository.get(created.id))
+        edited.payload.note = "iPhone edit"
+        edited.updatedAt = created.updatedAt.addingTimeInterval(1)
+        try phone.repository.save(edited)
+        func exchange() async throws {
+            let progress = try await LANConnection.synchronizePhone(repository: phone.repository, media: phone.media, pairing: pairing)
+            XCTAssertEqual(progress.failed, 0)
+        }
+        try await exchange()
+        XCTAssertEqual(try mac.repository.get(created.id)?.payload.note, "iPhone edit")
+        XCTAssertNil(try mac.repository.get(shared.id))
+        try phone.repository.softDelete(created.id, now: edited.updatedAt.addingTimeInterval(1))
+        try await exchange()
+        XCTAssertNil(try mac.repository.get(created.id))
+        try phone.repository.restore(created.id, now: edited.updatedAt.addingTimeInterval(2))
+        try await exchange()
+        XCTAssertEqual(try mac.repository.get(created.id)?.payload.note, "iPhone edit")
+
+        let replay = try await LANConnection.pullMacCreations(repository: phone.repository, media: phone.media, pairing: pairing)
+        XCTAssertEqual(replay.imported, 0)
+    }
+
+    @MainActor
+    func testMacSyncRequestIsDeliveredToPairedPhoneAndCompletesAfterImport() async throws {
+        let address: String
+        do { address = try LANReceiver.localAddress() }
+        catch { throw XCTSkip("The host needs a private IPv4 address") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let mac = try ShakeStore(root: root.appendingPathComponent("Mac"))
+        let phone = try ShakeStore(root: root.appendingPathComponent("iPhone"))
+        let receiver = LANReceiver(port: 0)
+        defer {
+            receiver.stop()
+            try? FileManager.default.removeItem(at: root)
+        }
+        receiver.start(importer: LANImporter(repository: mac.repository, media: mac.media), address: address) {}
+        for _ in 0..<80 where receiver.isStarting { try await Task.sleep(for: .milliseconds(25)) }
+        let pairing = try XCTUnwrap(receiver.pairing)
+        let before = try await LANConnection.signalSync(.poll, pairing: pairing)
+        XCTAssertNil(before)
+
+        receiver.requestSync()
+        let unpaired = try LANPairing(host: pairing.host, port: pairing.port, name: pairing.name)
+        do {
+            _ = try await LANConnection.signalSync(.poll, pairing: unpaired)
+            XCTFail("An unpaired device received a response")
+        } catch let error as LANSyncError {
+            XCTAssertEqual(error, .disconnected)
+        }
+        let pending = try await LANConnection.signalSync(.poll, pairing: pairing)
+        let request = try XCTUnwrap(pending)
+        let stillPending = try await LANConnection.signalSync(.completed(request: UUID(), failedRecords: 0), pairing: pairing)
+        XCTAssertEqual(stillPending, request)
+        XCTAssertNil(receiver.lastSync)
+
+        let record = LifeRecord(category: .daily, payload: RecordPayload(note: "Requested by Mac"))
+        try phone.repository.save(record)
+        var progress = LANSyncProgress()
+        try await LANConnection.synchronize(phone.repository.list(), media: phone.media, pairing: pairing) { progress = $0 }
+        let remaining = try await LANConnection.signalSync(.completed(request: request, failedRecords: progress.failed), pairing: pairing)
+        XCTAssertNil(remaining)
+        XCTAssertEqual(try mac.repository.get(record.id)?.payload.note, "Requested by Mac")
+        XCTAssertNotNil(receiver.lastSync)
+    }
+
+    @MainActor
     func testIncrementalSyncReadsOnlyMissingPhotosAcrossBatches() async throws {
         let address: String
         do { address = try LANReceiver.localAddress() }

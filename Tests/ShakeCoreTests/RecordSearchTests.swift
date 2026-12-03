@@ -2,6 +2,21 @@ import XCTest
 import ShakeCore
 
 final class RecordSearchTests: XCTestCase {
+    func testMultipleCategoriesMatchEitherCategoryAlongsideTextAndDate() throws {
+        let date = try Date.ISO8601FormatStyle().parse("2026-11-25T17:00:00Z")
+        func record(_ category: ShakeCore.Category, note: String = "沿河", when: Date? = nil) -> LifeRecord {
+            LifeRecord(category: category, capturedAt: when ?? date, timezone: "Asia/Shanghai",
+                       payload: RecordPayload(note: note))
+        }
+        let filter = RecordSearch(keyword: "沿河", categories: [.food, .sport], from: "2026-11-26", through: "2026-11-26")
+        XCTAssertTrue(filter.matches(record(.food)))
+        XCTAssertTrue(filter.matches(record(.sport)))
+        XCTAssertFalse(filter.matches(record(.daily)))
+        XCTAssertFalse(filter.matches(record(.sport, note: "室内")))
+        XCTAssertFalse(filter.matches(record(.food, when: date.addingTimeInterval(-86_400))))
+        XCTAssertTrue(RecordSearch(categories: []).matches(record(.daily)))
+    }
+
     func testSavedTextFieldsAndCaptureDayInCombination() throws {
         let date = try Date.ISO8601FormatStyle().parse("2026-11-25T17:00:00Z")
         let record = LifeRecord(category: .knowledge, capturedAt: date, timezone: "Asia/Shanghai",

@@ -6,6 +6,7 @@ struct CalendarView: View {
     @ObservedObject var store: ShakeStore
     let retryMedia: (() -> Void)?
     let records: [LifeRecord]
+    let categoryFilter: Set<ShakeCore.Category>
     @Binding var month: Date
     @State private var addingRecord = false
     @State private var selectedDay: CalendarDay?
@@ -64,7 +65,7 @@ struct CalendarView: View {
                             }
                         }
                     } else {
-                        ContentUnavailableView(store.filter == nil ? "这天还没有记录" : "这天没有该类别的记录",
+                        ContentUnavailableView(categoryFilter.isEmpty ? "这天还没有记录" : "这天没有所选类别的记录",
                                                systemImage: "calendar")
                     }
                 }
@@ -77,8 +78,9 @@ struct CalendarView: View {
                     let now = calendar.dateComponents([.hour, .minute], from: .now)
                     let date = calendar.date(bySettingHour: now.hour ?? 12, minute: now.minute ?? 0,
                                              second: 0, of: day.date) ?? day.date
-                    RecordEditorView(draft: RecordDraft(category: store.filter ?? .daily, capturedAt: date,
-                                                        lastWeight: store.recentWeight(), needsCategory: store.filter == nil),
+                    let category = categoryFilter.count == 1 ? categoryFilter.first : nil
+                    RecordEditorView(draft: RecordDraft(category: category ?? .daily, capturedAt: date,
+                                                        lastWeight: store.recentWeight(), needsCategory: category == nil),
                                      lastWeight: store.recentWeight(), allowsPhotoSelection: true) { draft, photo in
                         try await store.save(draft, photo: photo)
                     }.recordSheetSize()

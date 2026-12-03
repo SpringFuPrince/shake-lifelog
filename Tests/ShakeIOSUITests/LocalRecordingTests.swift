@@ -1,6 +1,92 @@
 import XCTest
 
 final class LocalRecordingTests: XCTestCase {
+    func testArchiveCategoriesSelectIndependentlyAndClearToAll() {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
+        app.launchEnvironment["SHAKE_UI_TEST_PHOTO_GRID"] = "1"
+        app.launch()
+        app.buttons["station.时间线"].tap()
+
+        let search = app.textFields["archiveSearch"]
+        let knowledge = app.buttons["record.filter.knowledge"]
+        let sport = app.buttons["record.filter.sport"]
+        let food = app.buttons["record.filter.food"]
+        let text = app.staticTexts["测试文字记录"]
+        let photo = app.staticTexts["测试照片 1"]
+        XCTAssertTrue(knowledge.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(knowledge.frame.minY, search.frame.maxY)
+        XCTAssertFalse(knowledge.isSelected)
+        XCTAssertFalse(sport.isSelected)
+        XCTAssertTrue(text.exists && photo.exists)
+
+        knowledge.tap()
+        XCTAssertTrue(knowledge.isSelected)
+        XCTAssertTrue(text.exists)
+        XCTAssertFalse(photo.exists)
+
+        sport.tap()
+        XCTAssertTrue(knowledge.isSelected && sport.isSelected)
+        XCTAssertTrue(text.exists && photo.exists)
+
+        knowledge.tap()
+        XCTAssertFalse(knowledge.isSelected)
+        XCTAssertFalse(text.exists)
+        XCTAssertTrue(photo.exists)
+
+        sport.tap()
+        XCTAssertFalse(sport.isSelected)
+        XCTAssertTrue(text.exists && photo.exists)
+
+        food.tap()
+        let clear = app.buttons["清除筛选"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        XCTAssertFalse(food.isSelected)
+        XCTAssertTrue(text.exists && photo.exists)
+    }
+
+    func testHomeMemoryShowsAnOlderPhotoAndOpensItsRecord() {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
+        app.launchEnvironment["SHAKE_UI_TEST_PHOTO_GRID"] = "1"
+        app.launchEnvironment["SHAKE_UI_TEST_MEMORY_PORTRAIT"] = "1"
+        app.launch()
+
+        let memory = app.buttons["relief.memory"]
+        XCTAssertTrue(memory.waitForExistence(timeout: 10))
+        XCTAssertFalse(memory.label.contains("生活回忆"))
+        XCTAssertGreaterThan(memory.frame.width / memory.frame.height, 2)
+        XCTAssertEqual(memory.label, "查看回忆照片")
+
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "竖图回忆封面"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        memory.tap()
+        let photo = app.images["record.detail.photo"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(photo.frame.height, photo.frame.width)
+        XCTAssertFalse(app.staticTexts["storyTitle"].exists)
+        let activity = app.descendants(matching: .any)["record.detail.activity"].firstMatch.label
+        XCTAssertTrue(activity.contains("测试照片 6") || activity.contains("测试照片 7"))
+
+        app.buttons["relief.back"].tap()
+        XCTAssertFalse(app.buttons["relief.homeSearch"].exists)
+        app.buttons["station.时间线"].tap()
+        XCTAssertTrue(app.textFields["archiveSearch"].waitForExistence(timeout: 5))
+    }
+
+    func testHomeWithoutMemoryShowsAnEmptyFrame() {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
+        app.launch()
+        let frame = app.descendants(matching: .any)["relief.memory.placeholder"].firstMatch
+        XCTAssertTrue(frame.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["relief.memory"].exists)
+    }
+
     func testFootprintSelectsDayAndReturnsToRecentRecords() {
         let app = XCUIApplication()
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
@@ -54,6 +140,10 @@ final class LocalRecordingTests: XCTestCase {
         // Keep both simulated touches inside the timeline, above the floating tab bar.
         let row = app.descendants(matching: .any)["timeline.record.timeline-fixture-photo-1"].firstMatch
         XCTAssertTrue(row.exists)
+        let listScreenshot = XCTAttachment(screenshot: app.screenshot())
+        listScreenshot.name = "时间线记录行"
+        listScreenshot.lifetime = .keepAlways
+        add(listScreenshot)
         row.pinch(withScale: 0.55, velocity: -1.0)
 
         let grid = app.descendants(matching: .any)["timeline.photoGrid"].firstMatch
@@ -123,6 +213,10 @@ final class LocalRecordingTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["拍摄"].exists)
         let fallback = app.buttons["手动记录"]
         XCTAssertTrue(fallback.waitForExistence(timeout: 10))
+        let cameraAppearance = XCTAttachment(screenshot: app.screenshot())
+        cameraAppearance.name = "相机配色"
+        cameraAppearance.lifetime = .keepAlways
+        add(cameraAppearance)
         fallback.tap()
         XCTAssertTrue(app.buttons["record.editor.category.sport"].waitForExistence(timeout: 5))
         app.buttons["record.editor.category.sport"].tap()
@@ -166,7 +260,7 @@ final class LocalRecordingTests: XCTestCase {
         XCTAssertFalse(latest.isHittable)
     }
 
-    func testLANSyncIsAvailableFromSettings() {
+    func testLANPairingOpensScannerFromMyPage() {
         let app = XCUIApplication()
         app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
         app.launch()
@@ -174,12 +268,42 @@ final class LocalRecordingTests: XCTestCase {
         let settings = app.buttons["station.我的"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
-        let sync = app.buttons["局域网同步"]
+        let sync = app.buttons["sync.lan.pair"]
         XCTAssertTrue(sync.waitForExistence(timeout: 5))
-        sync.tap()
+        XCTAssertTrue(app.buttons["sync.icloud.enable"].exists)
+        XCTAssertFalse(app.buttons["sync.lan.now"].exists)
+        XCTAssertTrue(app.staticTexts["我的"].exists)
+        XCTAssertFalse(app.staticTexts["同步"].exists)
+        XCTAssertFalse(app.staticTexts["资料管理"].exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "iPhoneMyPage"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
 
-        XCTAssertTrue(app.buttons["扫描 Mac 二维码"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["同步到 Mac"].exists)
+        sync.tap()
+        XCTAssertTrue(app.staticTexts["配对 Mac"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["扫描 Mac 上显示的配对二维码"].exists)
+        app.buttons["返回"].tap()
+        XCTAssertTrue(sync.waitForExistence(timeout: 5))
+    }
+
+    func testSettingsUseReliefNavigationForStorageCloudAndDeletedRecords() {
+        let app = XCUIApplication()
+        app.launchEnvironment["SHAKE_UI_TEST_STORE"] = UUID().uuidString
+        app.launch()
+        let settings = app.buttons["station.我的"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+
+        XCTAssertTrue(app.buttons["sync.icloud.enable"].waitForExistence(timeout: 5))
+        if !app.buttons["存储管理"].isHittable { app.swipeUp() }
+        app.buttons["存储管理"].tap()
+        XCTAssertTrue(app.buttons["仅清除此设备"].waitForExistence(timeout: 5))
+        app.buttons["返回"].tap()
+        app.buttons["最近删除"].tap()
+        XCTAssertTrue(app.staticTexts["最近删除为空"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        XCTAssertTrue(app.buttons["存储管理"].waitForExistence(timeout: 5))
     }
 
     func testSyntheticPhotoPersistsInRecordDetail() throws {
@@ -268,7 +392,13 @@ final class LocalRecordingTests: XCTestCase {
         note.tap()
         note.typeText("Dinner last month")
         app.buttons["保存"].tap()
-        XCTAssertTrue(app.staticTexts["Dinner last month"].waitForExistence(timeout: 5))
+        let row = app.staticTexts["Dinner last month"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        let heading = app.staticTexts["storyTitle"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertEqual(heading.label, "Dinner last month")
+        app.buttons["relief.back"].tap()
         XCTAssertEqual(app.buttons["archive.addButton"].label, "当天补记")
         app.buttons["archive.calendarButton"].tap()
         let today = app.buttons.matching(NSPredicate(format: "identifier == %@", todayIdentifier())).firstMatch

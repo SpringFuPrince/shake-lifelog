@@ -221,11 +221,17 @@ private struct ShutterButtonStyle: ButtonStyle {
 }
 
 enum CameraFinish {
-    static let porcelain = Color(red: 0.959, green: 0.947, blue: 0.927)
-    static let enamel = Color(red: 0.884, green: 0.863, blue: 0.833)
-    static let matteHighlight = Color(red: 0.929, green: 0.913, blue: 0.887)
-    static let edge = Color(red: 0.553, green: 0.517, blue: 0.466)
-    static let dark = Color(red: 0.115, green: 0.102, blue: 0.092)
+    // Previous warm camera palette, retained for visual comparison.
+    // static let porcelain = Color(red: 0.959, green: 0.947, blue: 0.927)
+    // static let enamel = Color(red: 0.884, green: 0.863, blue: 0.833)
+    // static let matteHighlight = Color(red: 0.929, green: 0.913, blue: 0.887)
+    // static let edge = Color(red: 0.553, green: 0.517, blue: 0.466)
+    // static let dark = Color(red: 0.115, green: 0.102, blue: 0.092)
+    static let porcelain = Alloy.canvas
+    static let enamel = Alloy.well
+    static let matteHighlight = Alloy.litFace
+    static let edge = Alloy.muted
+    static let dark = Alloy.dial
     static let ready = Color(red: 0.20, green: 0.83, blue: 0.34)
 }
 

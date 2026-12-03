@@ -5,92 +5,160 @@ import SwiftUI
 @MainActor
 final class LANAutoSync: ObservableObject {
     @Published private(set) var pairing: LANPairing?
-    @Published private(set) var status = ""
+    @Published private(set) var isSyncing = false
+    @Published private(set) var lastSync: Date?
+    @Published private(set) var issue: String?
     @Published private(set) var generation = 0
     private let key = "lan.sender.v3"
-
-    func load(_ store: ShakeStore) {
-        do { pairing = try store.repository.syncValue(key).map(LANPairing.init(code:)) }
-        catch { status = error.localizedDescription }
-    }
+    private var activeRun: UUID?
 
     func select(_ code: String?, store: ShakeStore) throws {
         let value = try code.map(LANPairing.init(code:))
         try store.repository.setSyncValue(value?.code, for: key)
         pairing = value
-        status = ""
+        lastSync = nil
+        issue = nil
         changed()
     }
 
     func changed() { generation &+= 1 }
 
     func run(store: ShakeStore) async {
-        load(store)
+        let run = UUID()
+        activeRun = run
+        isSyncing = false
+        defer { if activeRun == run { isSyncing = false } }
+
+        do { pairing = try store.repository.syncValue(key).map(LANPairing.init(code:)) }
+        catch { issue = error.localizedDescription }
         guard let pairing else { return }
         do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+
+        let clock = ContinuousClock()
+        var nextSync = clock.now
+        var nextPoll = nextSync.advanced(by: .seconds(3))
         while !Task.isCancelled {
-            do {
-                let records = try store.repository.list(includeDeleted: true)
-                var progress = LANSyncProgress()
-                status = "正在检查 Mac 上的记录…"
-                try await LANConnection.synchronize(records, media: store.media, pairing: pairing, discover: true) { update in
-                    progress = update
+            var request: UUID?
+            if clock.now >= nextPoll {
+                do {
+                    request = try await LANConnection.signalSync(.poll, pairing: pairing, discover: true)
+                    nextPoll = clock.now.advanced(by: .seconds(3))
+                } catch {
+                    // Earlier receivers and offline devices can still use the usual periodic sync.
+                    nextPoll = clock.now.advanced(by: .seconds(30))
                 }
-                try Task.checkCancellation()
-                status = progress.failed == 0
-                    ? "已同步 · " + Date.now.formatted(date: .omitted, time: .shortened)
-                    : "有 \(progress.failed) 条记录暂未同步，将自动重试。"
-            } catch {
-                guard !Task.isCancelled else { return }
-                status = "等待重连 · " + ((error as? LANSyncError)?.errorDescription ?? "请确认 Mac 已打开拾刻并连接同一 Wi-Fi。")
             }
-            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard !Task.isCancelled else { return }
+            if request != nil || clock.now >= nextSync {
+                if let failed = await synchronize(store: store, pairing: pairing), !Task.isCancelled {
+                    do {
+                        _ = try await LANConnection.signalSync(.completed(request: request, failedRecords: failed),
+                                                               pairing: pairing, discover: true)
+                    } catch {
+                        nextPoll = clock.now.advanced(by: .seconds(30))
+                    }
+                }
+                store.report { try store.refresh() }
+                nextSync = clock.now.advanced(by: .seconds(30))
+            }
+            do { try await clock.sleep(until: min(nextPoll, nextSync)) } catch { return }
+        }
+    }
+
+    private func synchronize(store: ShakeStore, pairing: LANPairing) async -> Int? {
+        isSyncing = true
+        issue = nil
+        do {
+            let progress = try await LANConnection.synchronizePhone(repository: store.repository, media: store.media,
+                                                                    pairing: pairing, discover: true)
+            try Task.checkCancellation()
+            isSyncing = false
+            if progress.failed == 0 { lastSync = .now }
+            else { issue = "有 \(progress.failed) 条记录暂未同步，将自动重试。" }
+            return progress.failed
+        } catch {
+            guard !Task.isCancelled else { return nil }
+            isSyncing = false
+            issue = (error as? LANSyncError)?.errorDescription ?? "请确认 Mac 已打开拾刻并连接同一 Wi-Fi。"
+            return nil
         }
     }
 }
 
+struct MobileLANSyncCard: View {
+    @ObservedObject var sync: LANAutoSync
+
+    var body: some View {
+        WorkspaceSyncCard("局域网同步", symbol: "wifi", status: status,
+                          detail: sync.pairing.map { "与 \($0.name) 同步记录和照片" } ?? "在同一 Wi-Fi 下，与 Mac 同步记录和照片。",
+                          lastSync: sync.lastSync, issue: sync.issue) {
+            if sync.pairing == nil {
+                NavigationLink(value: SettingsDestination.lanPairing) {
+                    ReliefActionLabel("配对 Mac", symbol: "qrcode.viewfinder", prominent: true)
+                }
+                .buttonStyle(KeyPress())
+                .accessibilityIdentifier("sync.lan.pair")
+            } else {
+                ReliefActionButton("立即同步", symbol: "arrow.clockwise", busy: sync.isSyncing) { sync.changed() }
+                    .accessibilityLabel("立即进行局域网同步")
+                    .accessibilityIdentifier("sync.lan.now")
+                NavigationLink(value: SettingsDestination.lanPairing) {
+                    ReliefActionLabel("配对管理", symbol: "qrcode")
+                }
+                .buttonStyle(KeyPress())
+                .accessibilityIdentifier("sync.lan.manage")
+            }
+        }
+    }
+
+    private var status: String {
+        if sync.isSyncing { return "正在同步" }
+        if sync.pairing == nil { return "未配对" }
+        if sync.issue != nil { return "等待重试" }
+        return sync.lastSync == nil ? "已配对" : "已同步"
+    }
+}
+
 struct LANSyncView: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: ShakeStore
     @ObservedObject var sync: LANAutoSync
-    @State private var showScanner = false
     @State private var error: String?
 
     var body: some View {
-        Form {
-            Section {
-                if let pairing = sync.pairing {
+        ReliefSettingsPage(sync.pairing == nil ? "配对 Mac" : "配对管理") {
+            if let pairing = sync.pairing {
+                ReliefSettingsGroup {
                     Label(pairing.name, systemImage: "desktopcomputer")
-                    if !sync.status.isEmpty { Text(sync.status).foregroundStyle(.secondary) }
-                    Button("立即同步") { sync.changed() }
-                    Button("解除配对", role: .destructive) { select(nil) }
-                } else {
-                    Button { showScanner = true } label: { Label("扫描 Mac 二维码", systemImage: "qrcode.viewfinder") }
+                    ReliefActionButton("解除配对", role: .destructive) { select(nil) }
+                    if let error { Text(error).foregroundStyle(Alloy.muted) }
                 }
-                if let error { Text(error).foregroundStyle(.secondary) }
-            } header: {
-                Text("配对")
-            } footer: {
-                Text("首次在 Mac 的「设置 → 局域网同步」开启接收并扫码。此后两台设备在同一 Wi-Fi、Mac 打开拾刻且 iPhone 拾刻位于前台时，会自动同步记录和照片。")
-            }
-        }
-        .navigationTitle("局域网同步")
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showScanner) {
-            NavigationStack {
-                LANScanner(onCode: { code in showScanner = false; select(code) }, onError: { message in
-                    showScanner = false
-                    error = message
-                })
-                .ignoresSafeArea(edges: .bottom)
-                .navigationTitle("扫描配对二维码")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { showScanner = false } } }
+            } else {
+                Text("扫描 Mac 上显示的配对二维码")
+                    .font(.headline)
+                Text("在 Mac 的「同步」中选择「配对 iPhone」，并让两台设备连接同一 Wi-Fi。")
+                    .font(.subheadline)
+                    .foregroundStyle(Alloy.muted)
+                if let error {
+                    ReliefSettingsGroup("无法扫描") {
+                        Text(error).foregroundStyle(Alloy.muted)
+                        ReliefActionButton("重新扫描", symbol: "qrcode.viewfinder") { self.error = nil }
+                    }
+                } else {
+                    LANScanner(onCode: { select($0) }, onError: { error = $0 })
+                        .frame(height: 280)
+                        .clipShape(.rect(cornerRadius: 19))
+                        .padding(5)
+                        .relief(.rect(cornerRadius: 24), inset: true, depth: 4)
+                }
             }
         }
     }
 
     private func select(_ code: String?) {
-        do { try sync.select(code, store: store); error = nil }
-        catch { self.error = error.localizedDescription }
+        do {
+            try sync.select(code, store: store)
+            dismiss()
+        } catch { self.error = error.localizedDescription }
     }
 }

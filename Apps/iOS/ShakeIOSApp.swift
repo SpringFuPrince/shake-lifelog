@@ -22,7 +22,8 @@ struct ShakeIOSApp: App {
                 let root = FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
                 let cloud = try CloudSettings(settings: defaults, root: root)
                 if ProcessInfo.processInfo.environment["SHAKE_UI_TEST_PHOTO_GRID"] == "1" {
-                    try cloud.store.seedTimelinePhotoFixture()
+                    let portraitMemories = ProcessInfo.processInfo.environment["SHAKE_UI_TEST_MEMORY_PORTRAIT"] == "1"
+                    try cloud.store.seedTimelinePhotoFixture(portraitMemories: portraitMemories)
                 }
                 if ProcessInfo.processInfo.environment["SHAKE_UI_TEST_TIMELINE_FIXTURE"] == "1" {
                     let now = Date.now
@@ -72,16 +73,19 @@ final class PushDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
+private enum MobilePage { case home, timeline, camera, settings }
+
 private struct MobileRoot: View {
     @ObservedObject var cloud: CloudSettings
     @Environment(\.scenePhase) private var phase
+    @State private var page = MobilePage.home
 
     var body: some View {
         Group {
             if cloud.checkingAccount {
                 ProgressView("正在检查 iCloud 账户")
             } else {
-                MobileTabs(cloud: cloud, store: cloud.store)
+                MobileTabs(cloud: cloud, store: cloud.store, page: $page)
                     .id(ObjectIdentifier(cloud.store))
             }
         }
@@ -103,17 +107,15 @@ private struct MobileRoot: View {
 }
 
 private struct MobileTabs: View {
-    private enum Page { case home, timeline, camera, settings }
     @ObservedObject var cloud: CloudSettings
     @ObservedObject var store: ShakeStore
+    @Binding var page: MobilePage
     @StateObject private var lan = LANAutoSync()
     @Environment(\.scenePhase) private var phase
-    @State private var page = Page.home
     @State private var manualDraft: RecordDraft?
     @State private var openRecord: LifeRecord?
     @State private var archiveID = UUID()
     @State private var archiveDay: String?
-    @State private var focusSearch = false
     @State private var detailVisible = false
 
     var body: some View {
@@ -122,19 +124,19 @@ private struct MobileTabs: View {
                 switch page {
                 case .home:
                     ReliefDashboard(store: store, open: { openRecord = $0 }, add: { manual($0) },
-                                    archive: { showArchive() }, day: { showArchive(day: $0) },
-                                    search: { showArchive(search: true) })
+                                    archive: { showArchive() }, day: { showArchive(day: $0) })
                 case .timeline:
                     TimelineView(store: store, retryMedia: retryMedia, initialDay: archiveDay,
-                                 focusSearch: focusSearch, detailVisibility: { detailVisible = $0 })
+                                 detailVisibility: { detailVisible = $0 })
                         .id(archiveID)
                 case .camera:
                     CameraView(store: store) { page = .home; manual(nil) }
                 case .settings:
-                    SettingsView(cloud: cloud, store: store, localSyncDestination: AnyView(
+                    SettingsView(cloud: cloud, store: store) {
+                        MobileLANSyncCard(sync: lan)
+                    } pairing: {
                         LANSyncView(store: store, sync: lan)
-                            .toolbar(.visible, for: .navigationBar)
-                    ))
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -186,7 +188,7 @@ private struct MobileTabs: View {
         .accessibilityLabel("导航")
     }
 
-    private func dockItem(_ item: Page, title: String, symbol: String) -> some View {
+    private func dockItem(_ item: MobilePage, title: String, symbol: String) -> some View {
         let selected = page == item
         return Button {
             if item == .timeline, page != .timeline { showArchive() }
@@ -208,10 +210,8 @@ private struct MobileTabs: View {
         .accessibilityIdentifier("station." + title)
     }
 
-    private func showArchive(day: String? = nil, search: Bool = false) {
+    private func showArchive(day: String? = nil) {
         archiveDay = day
-        focusSearch = search
-        store.filter = nil
         archiveID = UUID()
         page = .timeline
     }

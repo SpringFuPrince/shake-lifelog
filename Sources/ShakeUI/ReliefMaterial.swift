@@ -18,6 +18,8 @@ public enum Alloy {
     public static let accent = swatch(0x454548)
     public static let dial = swatch(0x242426)
     public static let onDial = swatch(0xE8E9EB)
+    fileprivate static let dialHighlight = swatch(0x414144)
+    fileprivate static let dialShade = swatch(0x171719)
 
     private static func swatch(_ value: UInt32) -> Color {
         Color(.sRGB,
@@ -28,7 +30,7 @@ public enum Alloy {
 }
 
 extension View {
-    public func relief<S: InsettableShape>(_ shape: S, inset: Bool = false, depth: CGFloat = 4) -> some View {
+    public func relief<S: InsettableShape>(_ shape: S, inset: Bool = false, depth: CGFloat = 4, dark: Bool = false) -> some View {
         background {
             if inset {
                 shape.fill(Alloy.well
@@ -52,17 +54,17 @@ extension View {
             } else {
                 shape.fill(
                     LinearGradient(stops: [
-                        .init(color: Alloy.litFace, location: 0),
-                        .init(color: Alloy.canvas, location: 0.48),
-                        .init(color: Alloy.foot, location: 1)
+                        .init(color: dark ? Alloy.dialHighlight : Alloy.litFace, location: 0),
+                        .init(color: dark ? Alloy.dial : Alloy.canvas, location: 0.48),
+                        .init(color: dark ? Alloy.dialShade : Alloy.foot, location: 1)
                     ], startPoint: .topLeading, endPoint: .bottomTrailing)
                 )
                 .overlay {
                     shape.strokeBorder(
                         LinearGradient(stops: [
-                            .init(color: .white.opacity(0.66), location: 0),
+                            .init(color: .white.opacity(dark ? 0.31 : 0.66), location: 0),
                             .init(color: .white.opacity(0.06), location: 0.52),
-                            .init(color: Alloy.shade.opacity(0.51), location: 1)
+                            .init(color: dark ? .black.opacity(0.55) : Alloy.shade.opacity(0.51), location: 1)
                         ], startPoint: .topLeading, endPoint: .bottomTrailing),
                         lineWidth: 1.35
                     )
@@ -119,16 +121,39 @@ public struct KeyPress: ButtonStyle {
 }
 
 struct CategoryBank: View {
-    var selection: ShakeCore.Category? = nil
-    var editing = false
+    enum Purpose: String {
+        case quickRecord = "quick."
+        case editor = "record.editor.category."
+        case filter = "record.filter."
+
+        var label: String {
+            switch self {
+            case .quickRecord: "快速记录"
+            case .editor: "记录类别"
+            case .filter: "筛选类别"
+            }
+        }
+
+        func buttonLabel(_ category: ShakeCore.Category) -> String {
+            switch self {
+            case .quickRecord: "记录" + category.title
+            case .editor: category.title
+            case .filter: "筛选" + category.title
+            }
+        }
+    }
+
+    var selection: Set<ShakeCore.Category> = []
+    var categories = ShakeCore.Category.allCases
+    var purpose: Purpose = .quickRecord
     let select: (ShakeCore.Category) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2),
-                                 count: dynamicType.isAccessibilitySize ? 3 : 5), spacing: 3) {
-            ForEach(ShakeCore.Category.allCases) { topic in
-                let selected = selection == topic
+                                 count: dynamicType.isAccessibilitySize ? 3 : categories.count), spacing: 3) {
+            ForEach(categories) { topic in
+                let selected = selection.contains(topic)
                 Button { select(topic) } label: {
                     Image(systemName: topic.systemImage)
                         .font(.system(size: 22, weight: selected ? .semibold : .medium))
@@ -140,11 +165,11 @@ struct CategoryBank: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(KeyPress())
-                .accessibilityLabel(editing ? topic.title : "记录" + topic.title)
+                .accessibilityLabel(purpose.buttonLabel(topic))
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier((editing ? "record.editor.category." : "quick.") + topic.rawValue)
+                .accessibilityIdentifier(purpose.rawValue + topic.rawValue)
                 #if os(macOS)
-                .help(editing ? topic.title : "记录" + topic.title)
+                .help(purpose.buttonLabel(topic))
                 #endif
             }
         }
@@ -152,7 +177,7 @@ struct CategoryBank: View {
         .padding(.vertical, 3)
         .relief(.rect(cornerRadius: 25), depth: 6)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(editing ? "记录类别" : "快速记录")
+        .accessibilityLabel(purpose.label)
     }
 }
 
@@ -274,6 +299,59 @@ struct ActionKey: View {
     }
 }
 
+public struct ReliefActionLabel: View {
+    let title: String
+    let symbol: String?
+    let prominent: Bool
+    let busy: Bool
+
+    public init(_ title: String, symbol: String? = nil, prominent: Bool = false, busy: Bool = false) {
+        self.title = title
+        self.symbol = symbol
+        self.prominent = prominent
+        self.busy = busy
+    }
+
+    public var body: some View {
+        HStack(spacing: 7) {
+            if busy {
+                ProgressView().controlSize(.small)
+                    .tint(prominent ? Alloy.onDial : Alloy.accent)
+                    .accessibilityHidden(true)
+            } else if let symbol {
+                Image(systemName: symbol).accessibilityHidden(true)
+            }
+            Text(title)
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(prominent ? Alloy.onDial : Alloy.ink)
+        .padding(.horizontal, 15)
+        .padding(.vertical, 6)
+        .frame(minHeight: 44)
+        .relief(Capsule(), depth: 3, dark: prominent)
+        .contentShape(Capsule())
+    }
+}
+
+public struct ReliefActionButton: View {
+    let label: ReliefActionLabel
+    let role: ButtonRole?
+    let action: () -> Void
+
+    public init(_ title: String, symbol: String? = nil, prominent: Bool = false, busy: Bool = false,
+                role: ButtonRole? = nil, action: @escaping () -> Void) {
+        label = ReliefActionLabel(title, symbol: symbol, prominent: prominent, busy: busy)
+        self.role = role
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(role: role, action: action) { label }
+            .buttonStyle(KeyPress())
+            .disabled(label.busy)
+    }
+}
+
 struct ChoiceKey: View {
     let title: String
     let selected: Bool
@@ -382,6 +460,7 @@ struct ReliefRecordRow: View {
     let store: ShakeStore
     let record: LifeRecord
     var showsTimestamp = false
+    var showsChevron = true
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 60
 
     var body: some View {
@@ -405,8 +484,10 @@ struct ReliefRecordRow: View {
                     .font(.caption).foregroundStyle(Alloy.muted)
             }
             Spacer(minLength: 4)
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                .foregroundStyle(Alloy.muted).accessibilityHidden(true)
+            if showsChevron {
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(Alloy.muted).accessibilityHidden(true)
+            }
         }
         .frame(minHeight: rowHeight)
         .contentShape(Rectangle())

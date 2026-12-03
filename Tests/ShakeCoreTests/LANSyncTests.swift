@@ -58,14 +58,37 @@ final class LANSyncTests: XCTestCase {
         record.payload.activity = "更改"
         XCTAssertEqual(try send(), .imported)
         XCTAssertEqual(try repository.get(record.id)?.payload.activity, "更改")
-        record.deletedAt = .now
+        record.updatedAt = record.updatedAt.addingTimeInterval(1)
+        record.deletedAt = record.updatedAt
         XCTAssertEqual(try send(), .imported)
         XCTAssertNil(try repository.get(record.id))
         record.restoredFrom = record.deletedAt
         record.deletedAt = nil
+        record.updatedAt = record.updatedAt.addingTimeInterval(1)
         XCTAssertEqual(try send(), .imported)
         XCTAssertNotNil(try repository.get(record.id))
         XCTAssertEqual(try repository.get(macOnly.id)?.payload, macOnly.payload)
+    }
+
+    func testLANDeletionRequiresAnExplicitRestoreEvenAfterALaterEdit() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try RecordRepository(path: root.appendingPathComponent("db.sqlite").path)
+        let importer = LANImporter(repository: repository, media: try MediaStore(root: root.appendingPathComponent("Media")))
+        let deletedAt = Date.now
+        let deleted = LifeRecord(category: .daily, payload: RecordPayload(note: "deleted"),
+                                 updatedAt: deletedAt, deletedAt: deletedAt)
+        XCTAssertEqual(try importer.importRecord(LANRecord(record: deleted, photo: nil)), .imported)
+
+        var edit = deleted
+        edit.deletedAt = nil
+        edit.updatedAt = deletedAt.addingTimeInterval(1)
+        XCTAssertEqual(try importer.importRecord(LANRecord(record: edit, photo: nil)), .skipped)
+        XCTAssertNil(try repository.get(edit.id))
+
+        edit.restoredFrom = deletedAt
+        XCTAssertEqual(try importer.importRecord(LANRecord(record: edit, photo: nil)), .imported)
+        XCTAssertNotNil(try repository.get(edit.id))
     }
 
     func testUnreadablePhotoDoesNotLeaveRecordOrFiles() throws {

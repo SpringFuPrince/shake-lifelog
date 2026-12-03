@@ -58,3 +58,8 @@ MCP/.data/
 
 # Internal work notes kept locally
 /docs/superpowers/plans/
+
+# Standalone frontend prototypes
+/front_demo/
+/front_demo_green/
+/front_demo_relief/

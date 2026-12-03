@@ -10,6 +10,58 @@ public struct LANSyncProgress: Sendable {
 }
 
 public enum LANConnection {
+    @MainActor
+    public static func synchronizePhone(repository: RecordRepository, media: MediaStore, pairing: LANPairing,
+                                        discover: Bool = false) async throws -> LANSyncProgress {
+        let records = try repository.list(includeDeleted: true)
+        var progress = LANSyncProgress()
+        try await synchronize(records, media: media, pairing: pairing, discover: discover) { progress = $0 }
+        let creations = try await pullMacCreations(repository: repository, media: media, pairing: pairing,
+                                                   discover: discover, allowLegacyReceiver: true)
+        progress.imported += creations.imported
+        progress.skipped += creations.skipped
+        progress.failed += creations.failed
+        return progress
+    }
+
+    public static func pullMacCreations(repository: RecordRepository, media: MediaStore, pairing: LANPairing,
+                                        discover: Bool = false, allowLegacyReceiver: Bool = false) async throws -> LANSyncProgress {
+        let importer = LANImporter(repository: repository, media: media)
+        var progress = LANSyncProgress()
+        var cursor: String?
+        repeat {
+            let list = try LANWire.sealCreationRequest(.list(after: cursor), pairing: pairing)
+            let reply: Data
+            do {
+                reply = try await exchange(list, pairing: pairing, responseLimit: LANWire.maxInventoryBytes, discover: discover)
+            } catch LANSyncError.disconnected where allowLegacyReceiver && cursor == nil {
+                // An older Mac closes an unrecognized request after accepting the phone's updates.
+                return progress
+            }
+            let ids = try LANWire.openCreationIDs(reply, request: list, after: cursor, pairing: pairing)
+            let existing = try repository.existingRecordIDs(ids)
+            progress.skipped += existing.count
+            for id in ids where !existing.contains(id) {
+                let request = try LANWire.sealCreationRequest(.record(id: id), pairing: pairing)
+                let bytes = try await exchange(request, pairing: pairing, responseLimit: LANWire.maxFrameBytes, discover: discover)
+                try Task.checkCancellation()
+                switch try LANWire.openCreationRecord(bytes, request: request, pairing: pairing) {
+                case .record(let item):
+                    guard item.record.id == id else { throw LANSyncError.invalidTransfer }
+                    switch try importer.importMacCreation(item) {
+                    case .imported: progress.imported += 1
+                    case .skipped: progress.skipped += 1
+                    case .needsPhoto, .rejected: progress.failed += 1
+                    }
+                case .noLongerOffered: progress.skipped += 1
+                case .unavailable: progress.failed += 1
+                }
+            }
+            cursor = ids.count == LANWire.maxInventoryIDs ? ids.last : nil
+        } while cursor != nil
+        return progress
+    }
+
     public static func send(_ frame: Data, over connection: NWConnection) async throws {
         var length = UInt32(frame.count).bigEndian
         let prefix = withUnsafeBytes(of: &length) { Data($0) }
@@ -97,7 +149,15 @@ public enum LANConnection {
         return try LANWire.openReceipt(response, request: request, pairing: pairing)
     }
 
-    private static func exchange(_ request: Data, pairing: LANPairing, responseLimit: Int, discover: Bool = false) async throws -> Data {
+    public static func signalSync(_ signal: LANSyncSignal, pairing: LANPairing, discover: Bool = false) async throws -> UUID? {
+        let request = try LANWire.sealSyncSignal(signal, pairing: pairing)
+        let reply = try await exchange(request, pairing: pairing, responseLimit: LANWire.maxReceiptBytes,
+                                       discover: discover, timeout: .seconds(4))
+        return try LANWire.openSyncReply(reply, request: request, pairing: pairing)
+    }
+
+    private static func exchange(_ request: Data, pairing: LANPairing, responseLimit: Int,
+                                 discover: Bool = false, timeout: Duration = .seconds(20)) async throws -> Data {
         try Task.checkCancellation()
         let parameters = NWParameters.tcp
         parameters.includePeerToPeer = false
@@ -115,7 +175,7 @@ public enum LANConnection {
                     return try await receive(over: connection, limit: responseLimit)
                 }
                 group.addTask {
-                    try await Task.sleep(for: .seconds(20))
+                    try await Task.sleep(for: timeout)
                     throw LANSyncError.timedOut
                 }
                 defer { group.cancelAll(); connection.cancel() }

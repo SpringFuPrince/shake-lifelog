@@ -116,6 +116,19 @@ public struct MediaRefs: Codable, Equatable, Sendable {
 
 public enum RecordSource: String, Codable, Sendable { case manual, camera }
 
+public enum RecordSyncWriter: String, Codable, Sendable {
+    case iPhone = "iphone"
+    case mac
+
+    public static var currentDevice: Self {
+        #if os(macOS)
+        .mac
+        #else
+        .iPhone
+        #endif
+    }
+}
+
 public struct LifeRecord: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var category: Category
@@ -129,14 +142,16 @@ public struct LifeRecord: Codable, Equatable, Identifiable, Sendable {
     public var revision: Int64
     public var dirty: Bool
     public var source: RecordSource
+    public var syncWriter: RecordSyncWriter?
 
-    public init(id: String = UUID().uuidString.lowercased(), category: Category, capturedAt: Date = .now, timezone: String = TimeZone.current.identifier, payload: RecordPayload, media: MediaRefs? = nil, updatedAt: Date = .now, deletedAt: Date? = nil, revision: Int64 = 0, dirty: Bool = true, source: RecordSource = .manual, restoredFrom: Date? = nil) {
+    public init(id: String = UUID().uuidString.lowercased(), category: Category, capturedAt: Date = .now, timezone: String = TimeZone.current.identifier, payload: RecordPayload, media: MediaRefs? = nil, updatedAt: Date = .now, deletedAt: Date? = nil, revision: Int64 = 0, dirty: Bool = true, source: RecordSource = .manual, restoredFrom: Date? = nil, syncWriter: RecordSyncWriter? = nil) {
         self.id = id; self.category = category; self.capturedAt = capturedAt; self.timezone = timezone; self.payload = payload
         self.media = media; self.updatedAt = updatedAt; self.deletedAt = deletedAt; self.restoredFrom = restoredFrom; self.revision = revision; self.dirty = dirty; self.source = source
+        self.syncWriter = syncWriter
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, category, capturedAt, timezone, payload, media, updatedAt, deletedAt, restoredFrom, revision, dirty, source
+        case id, category, capturedAt, timezone, payload, media, updatedAt, deletedAt, restoredFrom, revision, dirty, source, syncWriter
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -152,6 +167,20 @@ public struct LifeRecord: Codable, Equatable, Identifiable, Sendable {
         revision = try values.decodeIfPresent(Int64.self, forKey: .revision) ?? 0
         dirty = try values.decodeIfPresent(Bool.self, forKey: .dirty) ?? false
         source = try values.decodeIfPresent(RecordSource.self, forKey: .source) ?? .manual
+        syncWriter = try values.decodeIfPresent(RecordSyncWriter.self, forKey: .syncWriter)
+    }
+
+    public var isMacCreation: Bool { syncWriter == .mac && source == .manual && deletedAt == nil }
+
+    func retainsSyncState(over incoming: Self) -> Bool {
+        switch (deletedAt, incoming.deletedAt) {
+        case (.some, .none):
+            return !allowsRestore(incoming)
+        case (.none, .some):
+            return incoming.allowsRestore(self)
+        default:
+            return syncWriter == .iPhone && (incoming.syncWriter != .iPhone || updatedAt.timeIntervalSince(incoming.updatedAt) > 0.0005)
+        }
     }
 
     // Foundation round trips can shift a millisecond boundary when a Date is re-encoded.

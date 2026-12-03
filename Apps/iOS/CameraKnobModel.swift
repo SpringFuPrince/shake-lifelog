@@ -1,4 +1,5 @@
 import SceneKit
+import ShakeUI
 import SwiftUI
 import simd
 
@@ -72,18 +73,21 @@ private final class CameraKnobSceneView: SCNView {
         configureCamera(in: model)
         configureLights(in: model)
 
-        let ringMaterial = Self.plastic(KnobColor(red: 0.815, green: 0.777, blue: 0.727, alpha: 1))
+        // let ringMaterial = Self.plastic(KnobColor(red: 0.815, green: 0.777, blue: 0.727, alpha: 1))
+        let ringMaterial = Self.plastic(KnobColor(Alloy.shade))
         zoomRing.addChildNode(Self.lathe(Self.ringProfile, material: ringMaterial, knurled: true))
         zoomRing.addChildNode(Self.alignmentTab())
         model.rootNode.addChildNode(zoomRing)
 
-        let gasket = Self.plastic(KnobColor(red: 0.105, green: 0.087, blue: 0.073, alpha: 1))
+        // let gasket = Self.plastic(KnobColor(red: 0.105, green: 0.087, blue: 0.073, alpha: 1))
+        let gasket = Self.plastic(KnobColor(Alloy.dial))
         model.rootNode.addChildNode(Self.lathe([
             Station(0.677, 0.044), Station(0.703, 0.042),
             Station(0.715, 0.047), Station(0.728, 0.064), Station(0.738, 0.070)
         ], material: gasket))
 
-        let cap = Self.plastic(KnobColor(red: 0.87, green: 0.843, blue: 0.814, alpha: 1))
+        // let cap = Self.plastic(KnobColor(red: 0.87, green: 0.843, blue: 0.814, alpha: 1))
+        let cap = Self.plastic(KnobColor(Alloy.surface))
         shutter.addChildNode(Self.lathe(Self.shutterProfile, material: cap))
         model.rootNode.addChildNode(shutter)
     }
@@ -123,7 +127,8 @@ private final class CameraKnobSceneView: SCNView {
         let ambient = SCNLight()
         ambient.type = .ambient
         ambient.intensity = 460
-        ambient.color = KnobColor(red: 1.0, green: 0.984, blue: 0.969, alpha: 1)
+        // ambient.color = KnobColor(red: 1.0, green: 0.984, blue: 0.969, alpha: 1)
+        ambient.color = KnobColor.white
         let ambientNode = SCNNode()
         ambientNode.light = ambient
         scene.rootNode.addChildNode(ambientNode)
@@ -131,7 +136,8 @@ private final class CameraKnobSceneView: SCNView {
         let key = directionalLight(from: SCNVector3(-2.9, 5.3, -3.1), intensity: 780)
         key.light?.castsShadow = true
         key.light?.shadowMode = .forward
-        key.light?.shadowColor = KnobColor(red: 0.13, green: 0.095, blue: 0.067, alpha: 0.48)
+        // key.light?.shadowColor = KnobColor(red: 0.13, green: 0.095, blue: 0.067, alpha: 0.48)
+        key.light?.shadowColor = KnobColor(Alloy.dial).withAlphaComponent(0.48)
         key.light?.shadowRadius = 4
         key.light?.shadowSampleCount = 12
         key.light?.shadowMapSize = CGSize(width: 1024, height: 1024)
@@ -141,7 +147,8 @@ private final class CameraKnobSceneView: SCNView {
         scene.rootNode.addChildNode(key)
 
         let fill = directionalLight(from: SCNVector3(3, 2.4, 4.8), intensity: 180)
-        fill.light?.color = KnobColor(red: 0.98, green: 0.965, blue: 0.941, alpha: 1)
+        // fill.light?.color = KnobColor(red: 0.98, green: 0.965, blue: 0.941, alpha: 1)
+        fill.light?.color = KnobColor(Alloy.litFace)
         scene.rootNode.addChildNode(fill)
     }
 

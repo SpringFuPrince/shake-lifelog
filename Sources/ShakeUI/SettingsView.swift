@@ -2,14 +2,16 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ShakeCore
 
-public struct SettingsView: View {
+public enum SettingsDestination: Hashable { case lanPairing }
+
+public struct SettingsView<LocalSync: View, Pairing: View>: View {
     @ObservedObject var cloud: CloudSettings
     @ObservedObject var store: ShakeStore
-    private let localSyncDestination: AnyView?
-    private enum Destination: Hashable { case cloudSync }
-    @State private var path: [Destination]
-    @State private var pendingAccount: CloudIdentity?
-    @State private var showsEnable = false
+    private let localSync: LocalSync
+    private let pairing: Pairing
+    @State private var showsExport = false
+    @State private var export: BackupDocument?
+    #if os(iOS)
     @State private var showsDeleted = false
     @State private var showsImport = false
     @State private var pendingRestore: PendingRestore?
@@ -19,8 +21,6 @@ public struct SettingsView: View {
         let file: URL
         let preview: BackupPreview
     }
-    @State private var showsExport = false
-    @State private var export: BackupDocument?
     @State private var confirmation: ClearTarget?
 
     private enum ClearTarget: String, Identifiable {
@@ -32,79 +32,50 @@ public struct SettingsView: View {
             : "已同步记录及照片将从当前 Apple 账户的拾刻数据中删除。离线设备将在之后同步时应用变更。"
         }
     }
+    #endif
 
-    public init(cloud: CloudSettings, store: ShakeStore, localSyncDestination: AnyView? = nil,
-                showsCloudSyncInitially: Bool = false) {
+    public init(cloud: CloudSettings, store: ShakeStore,
+                @ViewBuilder localSync: () -> LocalSync, @ViewBuilder pairing: () -> Pairing) {
         self.cloud = cloud
         self.store = store
-        self.localSyncDestination = localSyncDestination
-        _path = State(initialValue: showsCloudSyncInitially ? [.cloudSync] : [])
+        self.localSync = localSync()
+        self.pairing = pairing()
     }
 
     public var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text(settingsTitle)
-                        .font(.largeTitle.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    HStack(spacing: 0) {
-                        counter("记录", symbol: "rectangle.stack", value: store.records.count)
-                        Rectangle().fill(Alloy.line).frame(width: 1, height: 36).accessibilityHidden(true)
-                        counter("照片", symbol: "photo", value: store.records.filter { $0.media != nil }.count)
+                    #if os(iOS)
+                    libraryHeader
+                    VStack(alignment: .leading, spacing: 12) {
+                        CloudSyncCard(cloud: cloud)
+                        localSync
                     }
-                    .padding(.vertical, 15)
-                    .relief(.rect(cornerRadius: 23), inset: true, depth: 4)
-
-                    VStack(spacing: 0) {
-                        NavigationLink(value: Destination.cloudSync) {
-                            settingsRow("iCloud 同步", symbol: "icloud", status: cloud.status)
-                        }
-                        .buttonStyle(KeyPress())
-                        .accessibilityIdentifier("settings.sync.icloud")
-                        if let localSyncDestination {
-                            GroovedRule()
-                            NavigationLink { localSyncDestination } label: {
-                                settingsRow("局域网同步", symbol: "wifi")
-                            }
-                            .buttonStyle(KeyPress())
-                            .accessibilityIdentifier("settings.sync.lan")
-                        }
+                    VStack(spacing: 12) {
+                        settingsGroup { backupRows }
+                        settingsGroup { storageRows }
                     }
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 3)
-                    .relief(.rect(cornerRadius: 22), depth: 4)
-
-                    VStack(spacing: 0) {
-                        settingsButton("导出备份", symbol: "externaldrive", action: prepareExport)
+                    #else
+                    settingsGroup {
+                        backupRows
                         GroovedRule()
-                        settingsButton("从备份恢复", symbol: "clock.arrow.circlepath") { showsImport = true }
-                        GroovedRule()
-                        settingsButton("最近删除", symbol: "trash") { showsDeleted = true }
-                        if let restoreMessage { Text(restoreMessage).font(.footnote).padding(.bottom, 8) }
+                        storageRows
                     }
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 3)
-                    .relief(.rect(cornerRadius: 22), depth: 4)
-
-                    NavigationLink {
-                        storageSettings
-                    } label: {
-                        settingsRow("存储管理", symbol: "internaldrive")
-                            .padding(.horizontal, 15)
-                            .relief(.rect(cornerRadius: 19), depth: 3.5)
-                    }
-                    .buttonStyle(KeyPress())
+                    #endif
                 }
+                .foregroundStyle(Alloy.ink)
                 .padding(.vertical, 24)
-                .pageWidth(620)
+                .pageWidth(760)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .background(Alloy.canvas.ignoresSafeArea())
-            .navigationDestination(for: Destination.self) { _ in cloudSyncSettings }
             #if os(iOS)
+            .navigationDestination(for: SettingsDestination.self) { _ in pairing }
             .toolbar(.hidden, for: .navigationBar)
             #endif
         }
+        #if os(iOS)
         .sheet(isPresented: $showsDeleted) { RecentlyDeletedView(store: store) }
         .fileImporter(isPresented: $showsImport, allowedContentTypes: [.zip]) { result in
             do {
@@ -124,38 +95,19 @@ public struct SettingsView: View {
             } catch { cloud.error = error.localizedDescription }
         }
         .sheet(item: $pendingRestore) { pending in
-            NavigationStack {
-                Form {
-                    LabeledContent("备份记录", value: String(pending.preview.records))
-                    LabeledContent("重复记录", value: String(pending.preview.duplicates))
-                    LabeledContent("照片文件不完整的记录", value: String(pending.preview.incompletePhotos))
-                    Text("合并时保留本机已有记录，仅添加新记录。照片缺失时仍恢复文字与已有图片。").font(.footnote)
-                    Button("合并恢复") {
-                        do {
-                            try BackupManager(repository: store.repository, media: store.media).restore(from: pending.file, mode: .merge)
-                            try store.refresh()
-                            restoreMessage = "已完成合并恢复"
-                        } catch { cloud.error = error.localizedDescription }
-                        pendingRestore = nil
-                    }
-                }
-                .navigationTitle("恢复预览")
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { pendingRestore = nil } } }
-            }.recordSheetSize()
+            ReliefSettingsPage("恢复预览", backTitle: "取消") {
+                ReliefSettingsGroup { restorePreview(pending) }
+            }
+            .recordSheetSize()
             .onDisappear { try? FileManager.default.removeItem(at: pending.file) }
         }
+        #endif
         .fileExporter(isPresented: $showsExport, document: export, contentType: .zip,
                       defaultFilename: "Shake-Backup.zip") { result in
             if case .failure(let error) = result { cloud.error = error.localizedDescription }
             export = nil
         }
-        .confirmationDialog("启用 iCloud 同步", isPresented: $showsEnable, titleVisibility: .visible) {
-            Button("确认并启用") {
-                if let pendingAccount { perform { try await cloud.enable(pendingAccount) } }
-            }
-        } message: {
-            Text("将本机记录和媒体同步到\(pendingAccount?.displayName ?? "当前 Apple 账户")。")
-        }
+        #if os(iOS)
         .alert(confirmation?.title ?? "清除数据", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
         ), presenting: confirmation) { target in
@@ -169,30 +121,108 @@ public struct SettingsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: { target in Text(target.message) }
+        #endif
         .alert("拾刻", isPresented: Binding(get: { cloud.error != nil }, set: { if !$0 { cloud.error = nil } })) {
             Button("好") { cloud.error = nil }
         } message: { Text(cloud.error ?? "") }
     }
 
-    private func counter(_ title: String, symbol: String, value: Int) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Label(title, systemImage: symbol).font(.subheadline).foregroundStyle(Alloy.muted)
-            Text(value.formatted()).font(.largeTitle.weight(.medium).monospacedDigit())
+    #if os(iOS)
+    private var libraryHeader: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                libraryTitle.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                librarySummary.fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                libraryTitle
+                librarySummary
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .accessibilityElement(children: .combine)
+        .padding(.bottom, 2)
     }
 
-    private func settingsRow(_ title: String, symbol: String, status: String? = nil) -> some View {
+    private var libraryTitle: some View {
+        Text("我的")
+            .font(.title2.weight(.medium))
+            .tracking(1)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var librarySummary: some View {
+        let records = store.records.count
+        let photos = store.records.filter { $0.media != nil }.count
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                counter("条记录", value: records)
+                Rectangle().fill(Alloy.shade).frame(width: 1, height: 12).accessibilityHidden(true)
+                counter("张照片", value: photos)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                counter("条记录", value: records)
+                counter("张照片", value: photos)
+            }
+        }
+    }
+
+    private func counter(_ unit: String, value: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(value.formatted()).font(.caption.weight(.semibold).monospacedDigit())
+            Text(unit).font(.caption).foregroundStyle(Alloy.muted)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(value.formatted() + unit)
+    }
+    #endif
+
+    @ViewBuilder private var backupRows: some View {
+        settingsButton("导出备份", symbol: "arrow.up.document", action: prepareExport)
+        #if os(iOS)
+        GroovedRule()
+        settingsButton("从备份恢复", symbol: "clock.arrow.circlepath") { showsImport = true }
+        if let restoreMessage {
+            Text(restoreMessage).font(.footnote).foregroundStyle(Alloy.muted).padding(.vertical, 8)
+        }
+        #endif
+    }
+
+    @ViewBuilder private var storageRows: some View {
+        #if os(iOS)
+        settingsButton("最近删除", symbol: "trash") { showsDeleted = true }
+        GroovedRule()
+        #endif
+        NavigationLink {
+            storageSettings
+        } label: {
+            settingsRow("存储管理", symbol: "internaldrive")
+        }
+        .buttonStyle(KeyPress())
+    }
+
+    private func settingsGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0, content: content)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .relief(.rect(cornerRadius: 18), depth: 2.5)
+    }
+
+    private func settingsRow(_ title: String, symbol: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).frame(width: 23).accessibilityHidden(true)
+            Image(systemName: symbol).frame(width: 22).foregroundStyle(Alloy.muted).accessibilityHidden(true)
             Text(title).font(.subheadline.weight(.medium))
             Spacer(minLength: 6)
-            if let status { Text(status).font(.caption).foregroundStyle(Alloy.muted) }
-            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold)).foregroundStyle(Alloy.muted).accessibilityHidden(true)
         }
-        .frame(minHeight: 51)
+        #if os(macOS)
+        .frame(minHeight: 56)
+        #else
+        .frame(minHeight: 48)
+        #endif
         .contentShape(Rectangle())
     }
 
@@ -200,68 +230,42 @@ public struct SettingsView: View {
         Button(action: action) { settingsRow(title, symbol: symbol) }.buttonStyle(KeyPress())
     }
 
+    #if os(iOS)
+    @ViewBuilder private func restorePreview(_ pending: PendingRestore) -> some View {
+        LabeledContent("备份记录", value: String(pending.preview.records))
+        LabeledContent("重复记录", value: String(pending.preview.duplicates))
+        LabeledContent("照片文件不完整的记录", value: String(pending.preview.incompletePhotos))
+        Text("合并时保留本机已有记录，仅添加新记录。照片缺失时仍恢复文字与已有图片。").font(.footnote)
+        ReliefActionButton("合并恢复", symbol: "arrow.down.document") {
+            do {
+                try BackupManager(repository: store.repository, media: store.media).restore(from: pending.file, mode: .merge)
+                try store.refresh()
+                restoreMessage = "已完成合并恢复"
+            } catch { cloud.error = error.localizedDescription }
+            pendingRestore = nil
+        }
+    }
+    #endif
+
+    @ViewBuilder private var storageActions: some View {
+        Text("照片文件会去除位置元数据。单独保存的拍摄地点会随备份和同步转移。")
+        #if os(iOS)
+        ReliefActionButton(ClearTarget.device.title, role: .destructive) { confirmation = .device }
+        if cloud.enabled {
+            ReliefActionButton(ClearTarget.cloud.title, role: .destructive) { confirmation = .cloud }
+        }
+        #endif
+    }
+
     private var storageSettings: some View {
-        Form {
-            Section("本机与备份") {
-                Text("照片文件会去除位置元数据。单独保存的拍摄地点会随备份和同步转移。")
-                Button(ClearTarget.device.title, role: .destructive) { confirmation = .device }
-                if cloud.enabled {
-                    Button(ClearTarget.cloud.title, role: .destructive) { confirmation = .cloud }
-                }
-            }
+        ReliefSettingsPage("存储管理") {
+            ReliefSettingsGroup { storageActions }
             #if os(macOS)
-            Section("本机 MCP") {
+            ReliefSettingsGroup("本机 MCP") {
                 Text("启动服务后，同一台 Mac 上的 Agent 可以只读查询已有记录和照片。")
             }
             #endif
         }
-        .scrollContentBackground(.hidden)
-        .background(Alloy.canvas)
-        .navigationTitle("存储管理")
-        #if os(iOS)
-        .toolbar(.visible, for: .navigationBar)
-        #endif
-    }
-
-    private var settingsTitle: String {
-        #if os(macOS)
-        "设置"
-        #else
-        "我的"
-        #endif
-    }
-
-    private var cloudSyncSettings: some View {
-        Form {
-            Section("iCloud 同步") {
-                LabeledContent("状态", value: cloud.status)
-                if let account = cloud.account { LabeledContent("账户", value: account.displayName) }
-                if let date = cloud.dataAsOf { LabeledContent("最近成功拉取", value: date.formatted(ShakeTheme.dateTime())) }
-                if let error = cloud.failure {
-                    Text(error).font(.subheadline).foregroundStyle(.secondary)
-                }
-                if cloud.enabled {
-                    Button("立即同步") { cloud.retry() }.disabled(cloud.syncing)
-                    Button("关闭同步") { Task { await cloud.disable() } }
-                } else {
-                    Button("启用 iCloud 同步") {
-                        perform {
-                            pendingAccount = try await cloud.prepareEnable()
-                            showsEnable = true
-                        }
-                    }.disabled(cloud.checkingAccount)
-                }
-            }
-        }
-        #if os(macOS)
-        .formStyle(.grouped)
-        #endif
-        .scrollContentBackground(.hidden)
-        .background(ShakeTheme.paper.ignoresSafeArea())
-        .navigationTitle("iCloud 同步")
-        #if os(iOS)
-        .toolbar(.visible, for: .navigationBar)
-        #endif
     }
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
@@ -279,6 +283,73 @@ public struct SettingsView: View {
             export = try BackupDocument(data: Data(contentsOf: file))
             showsExport = true
         }
+    }
+}
+
+public extension SettingsView where LocalSync == EmptyView, Pairing == EmptyView {
+    init(cloud: CloudSettings, store: ShakeStore) {
+        self.init(cloud: cloud, store: store, localSync: { EmptyView() }, pairing: { EmptyView() })
+    }
+}
+
+public struct ReliefSettingsPage<Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let backTitle: String
+    @ViewBuilder let content: () -> Content
+
+    public init(_ title: String, backTitle: String = "返回", @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.backTitle = backTitle
+        self.content = content
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 13) {
+                RoundKey(symbol: backTitle == "返回" ? "chevron.left" : "xmark", title: backTitle) { dismiss() }
+                Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Spacer()
+            }
+            .padding(.vertical, 12)
+            .pageWidth(620)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16, content: content)
+                    .padding(.vertical, 10)
+                    .pageWidth(620)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(Alloy.canvas.ignoresSafeArea())
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #else
+        .toolbar(.hidden, for: .windowToolbar)
+        #endif
+    }
+}
+
+public struct ReliefSettingsGroup<Content: View>: View {
+    let title: String?
+    @ViewBuilder let content: () -> Content
+
+    public init(_ title: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let title {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                GroovedRule()
+            }
+            content()
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .relief(.rect(cornerRadius: 22), depth: 4)
     }
 }
 
